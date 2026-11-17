@@ -1,1 +1,0 @@
-{"group":"snn","agents":[{"name":"copilot-research","task":"Analyze transformer-vs-SNN gap drivers and propose 2-3 ablations"},{"name":"copilot-tester","task":"Prepare benchmark suite and CPU smoke commands"}]}
