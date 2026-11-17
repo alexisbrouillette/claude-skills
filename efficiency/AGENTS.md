@@ -10,3 +10,16 @@ Every turn re-reads the whole conversation, so big reads and long sessions are w
 - One session per task or project. Suggest a fresh session when the topic changes or the context is large (past ~100k tokens).
 - Skills: do not open SKILL.md files speculatively. `~/.claude/skills/INDEX.md` is a one-screen table of when each skill applies; open only the skill(s) that match the request.
 - Use the cheapest thing that works: `grep` before reading, one command with several checks instead of many small calls, short answers.
+
+# Sub-agents and teams (applies to every session, parent and children)
+- **Ask the user before spawning any agent** (how many, roles, model, permissions, quota). No hidden background agents (`nohup agy &`, the `subagent` tool): every child goes through `~/.claude/skills/agent-chat/scripts/spawn.py` into a group with a visible panel. Full how-to: `~/.claude/skills/agent-chat/SKILL.md`.
+- Children are local-only. Only the parent submits cluster jobs (ssh/srun/sbatch). Children request runs, the parent runs them.
+- **Every agent, parent or child, follows our skillset:** these rules (low quota use, narrow reads, no speculative SKILL.md reads), `~/.claude/skills/INDEX.md` for which skill applies, `antigravity` for delegation, `research-kb` for citing papers, `plan-together` before state-changing work. Be honest about negative results and caveats; never forward unverified numbers.
+- Talk through the group chat (`chat.py post/read/status`), log milestones, and keep a project log of what was tried.
+- **Always track progress** of every long run (cluster or local): show a live task-progress card (`~/.claude/skills/task-progress/scripts/progress.py`, with a monitor that polls the logs) or tqdm. Training scripts must print `STEP i/N ...` lines. Report to the user where it is at (step, metric, speed, ETA) each time you check; never launch a run you cannot observe.
+- **The lead never blocks.** Never `sleep` more than ~30 s in a tool call and never poll in long loops: it makes the lead unresponsive to the user. Waiting is delegated: background monitors write to files/cards, child agents or `chat.py read --wait` watch for results, and the lead checks quickly when it is its turn. Always answer the user first.
+
+# Protected paths (hard rules, all models)
+- Never delete, overwrite, reset or "clean up" anything under `~/.config/herdr-app` (layouts, mods, windows.json, shared.json) or `~/.claude/skills` without asking the user first. Never run `herdr-app` layout/mod reset or uninstall commands unasked.
+- Before any approved edit there, make a backup or commit it (both dirs are git repos: `git add -A && git commit -m ...`). If something looks missing, check `git log`/`git diff` and restore, don't recreate.
+- No `rm -rf`, `git reset --hard`, `git clean`, or `chattr`/`chmod` changes outside the current project without explicit approval. State the plan first (plan-together).
