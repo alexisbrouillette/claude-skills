@@ -23,3 +23,10 @@ Every turn re-reads the whole conversation, so big reads and long sessions are w
 - Never delete, overwrite, reset or "clean up" anything under `~/.config/herdr-app` (layouts, mods, windows.json, shared.json) or `~/.claude/skills` without asking the user first. Never run `herdr-app` layout/mod reset or uninstall commands unasked.
 - Before any approved edit there, make a backup or commit it (both dirs are git repos: `git add -A && git commit -m ...`). If something looks missing, check `git log`/`git diff` and restore, don't recreate.
 - No `rm -rf`, `git reset --hard`, `git clean`, or `chattr`/`chmod` changes outside the current project without explicit approval. State the plan first (plan-together).
+
+# SNN project: weekly quota mode (Claude + Antigravity), set Tue
+- Lead does NOT poll. Results arrive via dispatcher -> #snn and comm/REPORT.md (auto, no LLM). Read only `agy_lab/comm/REPORT.md` and `comm/queue.json`; never FINDINGS.md whole.
+- Supervisor `agy_lab/comm/watcher.py` (no LLM) auto-approves cp-tester requests (<=20k steps, with baseline) and re-requests the GPU allocation (1 allocation at a time, 3h full H100). Nothing else may submit cluster jobs.
+- Antigravity (agy) agents: do not spawn idle/waiting ones; one-shot tasks only. Copilot (pi, gpt-5.4-nano) agents are free to use for mechanical work (submitting, formatting, tests), never for ideas or code changes to science scripts.
+- Smoke-test any edited science script locally first: agy_lab/comm/smoke.sh [script] (uses ../.venv, CPU, ~1 min).
+- Local CPU bench (no cluster needed): `cd agy_lab && ../.venv/bin/python local_lab.py --steps 3000 --seeds 3 --only a,b` (presets: `--list`), results in `comm/local_results.md`.
