@@ -11,6 +11,7 @@ command -v pi >/dev/null && ok pi || miss "pi: curl -fsSL https://pi.dev/install
 command -v agy >/dev/null && ok agy || miss "install the Antigravity CLI 'agy', then run 'agy' once and sign in"
 command -v claude >/dev/null && ok claude || miss "optional: Claude Code CLI, run 'claude' once and sign in"
 command -v gh >/dev/null && ok gh || miss "optional: gh, then 'gh auth login' (pr-review)"
+command -v tailscale >/dev/null && ok tailscale || miss "optional (web client over VPN): install tailscale, sudo tailscale up (user signs in)"
 if command -v herdr-app >/dev/null; then
   for s in research-kb herdr-usage; do bash "$D/$s/install.sh" && ok "mod $s"; done
   mkdir -p ~/.config/herdr-app; [ -e ~/.config/herdr-app/layouts ] || cp -rn "$D/herdr-config/." ~/.config/herdr-app/ && ok "herdr-config copied (no overwrite)"

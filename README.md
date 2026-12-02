@@ -64,3 +64,11 @@ Steps (do them in order, tell the user at each one):
    Remote clusters: `hc machine add user@host`, the user answers the MFA once.
 3. Check: `python3 scripts/progress.py demo` in `task-progress/`, and ask pi "which skills do you have?".
 4. Start: tell the user it is ready and ask what the first task is. Use `plan-together` before any state-changing work.
+5. Web client over VPN (optional, to use the dashboard from a phone/laptop). Uses Tailscale; the user signs in, you do the rest:
+   - Install: `curl -fsSL https://tailscale.com/install.sh | sh` (needs sudo; if none, ask the user to run it), then `sudo tailscale up`.
+     It prints a login URL: the user opens it and signs in (same account on the phone/laptop, which also need the Tailscale app).
+   - Get the IP: `tailscale ip -4`.
+   - Start: `cd web-ui && WEB_UI_BIND=$(tailscale ip -4) python3 web_ui.py &` (port 8788, `WEB_UI_PORT` to change).
+     Without `WEB_UI_BIND` it listens on localhost only. Never bind 0.0.0.0.
+   - The access token is in `web-ui/token.txt` (auto-created, chmod 600). Give the user the link `http://<tailscale-ip>:8788/?k=<token>`; it sets a cookie. Do not paste the token anywhere else.
+   - Check from the phone (Tailscale on) that the page opens.
