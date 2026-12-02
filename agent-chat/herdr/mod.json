@@ -1,0 +1,12 @@
+{
+  "place": "none",
+  "title": "Agent chat",
+  "focusable": true,
+  "overlay": {
+    "kind": "window",
+    "key": "agent-chat",
+    "keep": true,
+    "width": 540,
+    "height": 680
+  }
+}
