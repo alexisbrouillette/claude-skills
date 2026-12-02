@@ -1,11 +1,11 @@
 ---
 name: team-manager
-description: For team leaders in the snn arena (lang, mem): list, spawn, kill and respawn your team's agents (max 6 live per team, Copilot gpt-4.1 / gpt-5.4-nano only). Use when an agent exited, you need a different role, or you want to replace an agent.
+description: For team leaders in the snn arena (lang, mem): list, spawn, kill and respawn your team's agents (max 6 live per team, Copilot gpt-4.1 / gpt-5.4-nano, or free opencode hy4-flash-free / beam-free via ocagent.sh). Use when an agent exited, you need a different role, or you want to replace an agent.
 ---
 # team-manager (leaders only)
 Tool: `python3 ~/Documents/projets/snn/agy_lab/comm/teams/team.py <cmd> <team> [name] ...` (no LLM, no quota).
 - `ls TEAM`: who is live.
-- `spawn TEAM TEAM-word --role "..." --task "what to do" [--model gpt-4.1|gpt-5.4-nano]`: new agent (name must be TEAM-<word>). The task is written to `comm/teams/TEAM/notes/inbox_<word>.md`; the agent reads CONTEXT.md and then loops on chat. Max 6 live agents per team (the leader counts). Change a role by `kill` then `spawn` with the same word and a new task.
+- `spawn TEAM TEAM-word --role "..." --task "what to do" [--model gpt-4.1|gpt-5.4-nano|hy4-flash-free|beam-free]`: new agent (name must be TEAM-<word>). The task is written to `comm/teams/TEAM/notes/inbox_<word>.md`; the agent reads CONTEXT.md and then loops on chat. Max 6 live agents per team (the leader counts). Change a role by `kill` then `spawn` with the same word and a new task.
 - `kill TEAM NAME`: close it.
 - `respawn TEAM [NAME]`: restart every dead agent that has an inbox file (or just NAME).
 - A background `keepalive` already respawns dead agents that have unread chat messages, so assign work by chat and they come back.
@@ -20,3 +20,5 @@ Rules: Gemini/neon agents are spawned only by the lead (quota). Agents are free 
 6. The request runner (`queue_watch.py`) must be running (check `ps`), paths via 3x dirname; it picks the fastest cluster; verify a job id appears in `comm/teams/state.json` after a request is written.
 7. Never `pkill -f` (it kills your own shell). Kill exact PIDs from `ps -eo pid,args | awk`.
 8. Check the teams quickly after each milestone and answer the user with the state; the user asks "why nothing is running" when I forget.
+
+Rate limit: Copilot gives 429 when ~12 agents run at once. Spread load: use --model hy4-flash-free (opencode, separate limit; runs as a loop agent, one oc call per round, may return empty) for coders/readers; keep <=6 Copilot agents live in total.
