@@ -99,3 +99,9 @@ These scripts were written and tested on Linux only; Windows/macOS users may hit
 4. Then commit in `~/.claude/skills` (small message describing the fix) and push. Ask before pushing if
    unsure the user has write access; if the push is rejected, offer to open a pull request
    (`gh pr create`) or tell them to send the patch to the repo owner. Never force-push.
+
+## Where `agy` lives and how to list models (do not forget)
+`agy` is NOT on PATH in WSL. The binary is `~/.gemini/bin/agy` (spawn.py finds it there). List models with `~/.gemini/bin/agy models`
+(2026-12: gemini-4-neon-{low,medium,high,xhigh}, gemini-4-carbon-*, gemini-4-hydrogen-*, orchestrators, claude-opus/sonnet-5-5-*).
+Cheapest Gemini 4: `gemini-4-neon-low`. One-shot headless: `~/.gemini/bin/agy -p "<prompt>" --model gemini-4-neon-low --mode plan`.
+Never conclude "agy is not installed" from `command -v agy`; check `~/.gemini/bin/agy` first. Quota: `python3 ~/.config/herdr-app/mods/usage/usage.py agy`.

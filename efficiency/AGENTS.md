@@ -30,3 +30,19 @@ Every turn re-reads the whole conversation, so big reads and long sessions are w
 - Antigravity (agy) agents: do not spawn idle/waiting ones; one-shot tasks only. Copilot (pi, gpt-5.4-nano) agents are free to use for mechanical work (submitting, formatting, tests), never for ideas or code changes to science scripts.
 - Smoke-test any edited science script locally first: agy_lab/comm/smoke.sh [script] (uses ../.venv, CPU, ~1 min).
 - Local CPU bench (no cluster needed): `cd agy_lab && ../.venv/bin/python local_lab.py --steps 3000 --seeds 3 --only a,b` (presets: `--list`), results in `comm/local_results.md`.
+
+# Cluster login protocol (WSL lead, binding)
+- Never handle passwords. To (re)connect a cluster: `hc run --bg --name login-<cluster> --cwd ~ bash -lc 'ssh <cluster>'`, read it with `hc read <t>`, and when the Duo menu shows `1. Duo Push` send `hc send <t> "1"`. The user accepts the push on the phone. Leave that terminal open: it holds the shared connection. Do this for narval, trillium-gpu, rorqual, fir when needed.
+
+# Visible progress (WSL lead, binding, user asked)
+- When the user writes, immediately set status (`python3 ~/.claude/skills/agent-chat/scripts/chat.py status snn lead --state working --task "<what I'm doing>"`) and post a short bubble to the chat (`chat.py post snn --from lead --to alexis --text "..."`) listing the steps; update it at each step and set `--state idle`/`waiting` when done. Keep terminal answers short too.
+- Never `kill $(pgrep -f ...)`; use exact PIDs from `ps -eo pid,args | awk`.
+
+# Team protocol (WSL group snn, binding for all agents)
+- Read ~/Documents/projets/snn/agy_lab/comm/team/TEAM.md at the start of each task: it says who each agent is, who knows what, when to message a teammate, the whole group (`--to all`), or the lead.
+
+# Cleanup rule (user, binding)
+- Anything temporary I create (a chat "agent" entry, relay script, login terminal, helper process) must be removed as soon as its job is done: `chat.py`/agents.json entry, `hc kill <t>`, exact-PID kill. Check with `agents.json`, `hc ls`, `ps` before telling the user it is finished.
+
+# MAIN GOAL (user, binding; read comm/team/TEAM.md header)
+The goal of the whole project is the first LEARNING AUTONOMOUS AGENT: brain-like, keeps learning while it lives (online/continual), acts autonomously, remembers, reflects, at low real cost. Current LLMs cannot do this efficiently. bpc/benchmarks are instruments, not goals. Judge every idea by that.
