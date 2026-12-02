@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Show Slurm jobs of a machine (hc machine) as cards in the shared task-progress pane.
-Usage: slurm_watch.py [--on fir] [--every 30]     (runs until killed; one instance per machine)
+Usage: slurm_watch.py [--on mycluster] [--every 30]     (runs until killed; one instance per machine)
 Percent only when the job log has a tqdm bar ("Ep 2/15: 40%|"); otherwise text only (state, elapsed of limit, last log line)."""
 import argparse, os, re, subprocess, sys, time, json
 
@@ -29,7 +29,7 @@ def percent(line):
 def clean(line): return re.sub(r"\s+", " ", line).strip()[:110]
 
 def main():
-    ap = argparse.ArgumentParser(); ap.add_argument("--on", default="fir"); ap.add_argument("--every", type=int, default=30); a = ap.parse_args()
+    ap = argparse.ArgumentParser(); ap.add_argument("--on", default="mycluster"); ap.add_argument("--every", type=int, default=30); a = ap.parse_args()
     pid = f"/tmp/slurm_watch_{a.on}.pid"
     try:
         if os.path.exists(pid): os.kill(int(open(pid).read()), 0); sys.exit(f"already running for {a.on}")

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Show a running hc terminal (e.g. fir/t18) as a card in the shared task-progress pane.
-Usage: hc_watch.py <terminal> --title T [--desc D] [--on fir] [--probe 'remote sh snippet printing one status line'] [--every 15]
+"""Show a running hc terminal (e.g. mycluster/t18) as a card in the shared task-progress pane.
+Usage: hc_watch.py <terminal> --title T [--desc D] [--on mycluster] [--probe 'remote sh snippet printing one status line'] [--every 15]
 Text only (no bar) unless the probe line contains a tqdm-style 'NN%'. Finishes the card when the terminal exits."""
 import argparse, json, os, re, subprocess, time
 

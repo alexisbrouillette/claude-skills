@@ -2,8 +2,8 @@
 """Have Antigravity's cheap Flash model read a big file/output so Claude does not have to (saves Claude quota).
 
   agy_read.py PATH|-  --ask "question"     PATH = local file (.ipynb: only markdown+code source, outputs skipped), '-' = stdin
-  e.g.  ssh fir cat ~/proj/big.ipynb | agy_read.py - --ask "which papers/techniques does it rely on?"
-        hc exec --on fir 'tail -2000 job.log' | agy_read.py - --ask "why did the job fail?"
+  e.g.  ssh mycluster cat ~/proj/big.ipynb | agy_read.py - --ask "which papers/techniques does it rely on?"
+        hc exec --on mycluster 'tail -2000 job.log' | agy_read.py - --ask "why did the job fail?"
 
 Returns a short summary + findings, each with a verbatim quote that THIS SCRIPT re-checks against the text
 (unmatched findings are dropped). Checks Gemini quota first (exit 3 if <10%). Content goes to Google: no secrets.
