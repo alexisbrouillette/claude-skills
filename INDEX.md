@@ -12,3 +12,4 @@ Open a skill's SKILL.md only when its row matches the request. (SKILL.md sizes a
 | `research-kb` | Work depends on claims from papers/blog posts, the user wants sources, or a new research topic starts | Routine coding, common knowledge | ~600 words |
 
 Always-on rules live in `efficiency/AGENTS.md` (linked as `~/.pi/agent/AGENTS.md`), not in a skill.
+| `team-manager` | Team leaders in the snn arena (lang, mem): list/spawn/kill/respawn team agents, max 6 per team. |
