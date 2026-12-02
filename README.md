@@ -63,7 +63,8 @@ Steps (do them in order, tell the user at each one):
    `pi --no-browser`), wait for confirmation, then verify (`agy --version`, `gh auth status`, a one-line `pi` prompt).
    Remote clusters: `hc machine add user@host`, the user answers the MFA once.
 3. Check: `python3 scripts/progress.py demo` in `task-progress/`, and ask pi "which skills do you have?".
-4. Start: tell the user it is ready and ask what the first task is. Use `plan-together` before any state-changing work.
+4. Start the lead: run `./start-lead.sh <project_dir>` (opens a visible Herdr terminal `lead` running pi). The lead then follows `TOUR.md` and walks the user through every functionality, one stop at a time. If the user opens a project later, run the same script again for that folder.
+   (Old step: tell the user it is ready and ask what the first task is; the tour ends with that question.) Use `plan-together` before any state-changing work.
 5. Web client over VPN (optional, to use the dashboard from a phone/laptop). Uses Tailscale; the user signs in, you do the rest:
    - Install: `curl -fsSL https://tailscale.com/install.sh | sh` (needs sudo; if none, ask the user to run it), then `sudo tailscale up`.
      It prints a login URL: the user opens it and signs in (same account on the phone/laptop, which also need the Tailscale app).
