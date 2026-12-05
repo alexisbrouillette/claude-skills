@@ -16,7 +16,7 @@ python3 ~/.claude/skills/copilot-agents/scripts/spawn_copilot.py GROUP NAME --ro
 4. Always check results yourself; never forward numbers unverified.
 
 ## Models usable on the edu account (tested 2025-11-17, one real call each)
-- **Works:** `gpt-5.4-nano` only (weak, cheap).
+- **Works:** `gpt-5.4-nano` (weak, cheap) and `gpt-4.1` (tested 12/05, replied ok; a bit better; 128K ctx). Use `--model gpt-4.1` for builders/critics when Gemini quota is out.
 - **Rejected (`model_not_supported` or not available for integrator):** every Claude (fable/opus/sonnet/haiku), Gemini, other GPT (5.3-codex, 5.6-*, 6-*, 6.1-*), Grok, kimi-k3, mai-code. `pi --list-models` matches this, so trust it over `models-store.json`.
 - So Copilot agents are for simple, narrow tasks only. Re-test after a plan change: `pi --no-session --no-tools -p --provider github-copilot --model ID "Reply ok"`.
 
