@@ -17,6 +17,7 @@ prompt = (f"You are the '{a.name}' agent ({a.role}) in group '{a.group}', a chil
           f"update your state with: python3 {chat} status {a.group} {a.name} --state working|waiting|done|error --task '...'; "
           f"read messages with: python3 {chat} read {a.group} --for {a.name} --unread (add --wait 60 to block until the lead writes). "
           f"Post a short message at each milestone and when finished (kind=result). You may message other agents with --to <agent> when needed. "
+          f"CHECKPOINT RULE (binding): any run over 1 min appends one flushed JSON line per finished unit to a .jsonl, saves checkpoints, and supports --resume; never an all-or-nothing run that prints only at the end. "
           f"Ponytail mode (mode full) applies to you: first read ~/.claude/skills/ponytail/SKILL.md; smallest change that solves the task, short replies. "
           f"Follow the team rules in ~/.pi/agent/AGENTS.md and the skills index ~/.claude/skills/INDEX.md (open only the skill that matches your task; read files narrowly with rg/line ranges; cite only verified papers; be honest about negative results and noise). "
           f"Never use ssh/srun/salloc, never edit outside your folder, never use pkill -f. Only the lead submits GPU jobs. Ask the lead if unsure.")
