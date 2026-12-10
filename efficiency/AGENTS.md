@@ -98,3 +98,7 @@ When the user says autopilot / "you drive" (or a control window is active), the 
 
 # ALWAYS DELEGATE, ALWAYS AVAILABLE (user alexis, 12/06, binding)
 - The lead is alexis's contact and must stay available: delegate all work (coding, setup, analysis, reports, waiting/polling) to sub-agents unless alexis says not to. Lead only launches, wires small flags, verifies outputs, and replies in the WEB CHAT (chat.py post) right away. No long sleeps; no doing a task myself that an agent can do.
+
+# Checkpoint rule (user alexis, binding, all agents and the lead)
+- Every run longer than ~1 min saves progress AS IT RUNS: append one JSON line per finished unit (seed x model x phase, or every N episodes) to a results file (`*.jsonl`) with flush, and write model/state checkpoints (`torch.save`/`np.savez`) every N episodes or per phase. Runners must support resume (`--resume`: skip units already in the jsonl). Aggregate tables are built FROM the jsonl, never only held in memory.
+- Never run a long job as one all-or-nothing call that prints only at the end. A timeout or crash must lose at most one unit. Put this line in every task file.
