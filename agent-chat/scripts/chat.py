@@ -355,6 +355,9 @@ def cmd_post(a):
             for candidate in ("lead", "researcher", "experimenter", "gapcloser"):
                 if candidate != a.sender and f"@{candidate}" in low_txt:
                     peer_targets.append(candidate)
+        # snn-chat-notify already forwards direct messages to the lead: waking it here too doubled every delivery
+        if a.group == "snn" and a.to == "lead":
+            peer_targets = [pt for pt in peer_targets if pt != "lead"]
         for pt in peer_targets:
             term = find_agent_terminal(pt)
             if term and term != os.environ.get("HC_TERMINAL_ID"):
