@@ -1,0 +1,1 @@
+- 12/04 22:52 USER roadmap ROADMAP_60B.md, 60 min autopilot until 23:51: S1 abstain calibration (s1-coder) -> S2 p6.md -> S3 online Hopfield writing vs frozen -> S4 critic seeds 700-709 + shutdown. Stop spawning builders at min 50.

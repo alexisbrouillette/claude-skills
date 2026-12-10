@@ -1,0 +1,13 @@
+=== 1-HOP QUESTION-CUE NAVIGATION (50 jobs) ===
+STEP 1-hop 10/50 elapsed=0.8s
+STEP 1-hop 20/50 elapsed=1.0s
+STEP 1-hop 30/50 elapsed=1.5s
+STEP 1-hop 40/50 elapsed=34.0s
+STEP 1-hop 50/50 elapsed=60.9s
+
+--- 1-HOP SUMMARY (10 seeds, held-out anchors) ---
+  fixed_cosine  : test_acc=  0.0% (± 0.0%) | commit_anchor= 41.8% | timeout=  0.0% | train_last50=  0.4%
+  random        : test_acc=  0.6% (± 1.2%) | commit_anchor=  0.0% | timeout=  0.0% | train_last50=  0.2%
+  hebb_rvec     : test_acc=  0.0% (± 0.0%) | commit_anchor= 40.3% | timeout=  0.0% | train_last50=  0.4%
+  lif_dense     : test_acc=  0.0% (± 0.0%) | commit_anchor=  0.3% | timeout= 99.1% | train_last50=  0.0%
+  lif_shuf_teacher: test_acc=  0.0% (± 0.0%) | commit_anchor=  0.3% | timeout= 98.2% | train_last50=  0.0%
