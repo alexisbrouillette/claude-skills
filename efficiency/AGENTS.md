@@ -102,3 +102,27 @@ When the user says autopilot / "you drive" (or a control window is active), the 
 # Checkpoint rule (user alexis, binding, all agents and the lead)
 - Every run longer than ~1 min saves progress AS IT RUNS: append one JSON line per finished unit (seed x model x phase, or every N episodes) to a results file (`*.jsonl`) with flush, and write model/state checkpoints (`torch.save`/`np.savez`) every N episodes or per phase. Runners must support resume (`--resume`: skip units already in the jsonl). Aggregate tables are built FROM the jsonl, never only held in memory.
 - Never run a long job as one all-or-nothing call that prints only at the end. A timeout or crash must lose at most one unit. Put this line in every task file.
+
+# Message style (user alexis, binding, lead's chat posts and answers)
+- Posts to alexis are written to be easy to read, even if they cost more tokens: a one-line headline first (what happened / the verdict), then short blocks separated by BLANK LINES (one idea each, 1-3 lines), with a line of air before the next-step line. No wall of text, no semicolon chains.
+- Use a table whenever 3+ numbers/models/seeds are compared: plain-text rows `Model | 30-34 | 35-39`, one row per line, header row first, aligned columns (the web chat does not render markdown, so no bold/headings; use CAPS labels or `-` bullets). Plain words, then the number in brackets if needed.
+- Always include: status (done/running/blocked), what is running + until when, honest caveat, next step. Still no questions/option lists (see NEVER ASK FOR A PICK).
+
+# Never-stalled rule (user alexis, binding; broke on 12/09 21:00: an idle agent + a killed run = nothing ran for an hour)
+- `comm/watchdog.py` (no LLM, PID in /tmp/watchdog.pid, log comm/watchdog.log) alerts alexis in the chat when: a child agent is idle but not done, a run process is hung (<3% CPU for 5+ min), nothing is running, or agents are 'working' but nothing was written for 15 min. The lead checks `ps -p $(cat /tmp/watchdog.pid)` at the start of every session/turn and restarts it (`nohup python3 comm/watchdog.py &`) if dead.
+- After killing or changing anything an agent depends on, the lead MUST read that agent's terminal (`hc read tNN`) within 2 min and confirm it acted; never assume a sent message was read. Never leave a turn with nothing running unless the work is finished.
+- Every status post to alexis includes the time of the NEXT post; if the lead cannot deliver it, the watchdog's alert stands in.
+
+# Watchdog alerts (user, 12/10, binding)
+- `comm/watchdog.py` now posts every alert to BOTH alexis and the lead (`--to lead`), so it arrives as a chat-notify. Every alert gets a one-line verdict to alexis in chat (real/false alarm + action), and `ps -p $(cat /tmp/watchdog.pid)` is checked at each turn. Never ignore one.
+
+# Stall guard rule (user, 12/10, binding)
+- Free (kilo/opencode) agents stall. Any free-agent job runs with an agy guard agent (checks tokens+mtimes every 4 min, kills and takes over after 8 min idle). Never leave a free agent unguarded on the critical path. Template: comm/tasks/n203_agy_sup.md.
+
+## Lead model switching (alexis allowed the lead to do this itself)
+- See engine and quotas: `snn-lead-switch status`.
+- Switch when your model's quota bucket is at 95% or more, when you get quota or rate-limit errors, or when alexis asks.
+- Order of preference: `agy claude-opus-5-5-medium` (agy Claude/GPT bucket), then `agy gemini-4-neon-medium` (agy Gemini bucket), then `pi` (Claude subscription, last resort). When a better bucket has reset, switch back at a natural pause.
+- Before switching: overwrite `comm/PROGRESS.md` (max 60 lines: goal, what runs where, verified vs unverified results, open decisions, next steps), then post one line to alexis: old -> new model and why.
+- Then run `snn-lead-switch agy <model>` or `snn-lead-switch pi`. Your terminal is replaced within seconds; the new lead starts from PROGRESS.md and the recent chat.
+- At most one switch per hour, unless the current model has stopped working.
