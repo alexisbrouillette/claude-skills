@@ -36,6 +36,10 @@ Every turn re-reads the whole conversation, so big reads and long sessions are w
 
 # Visible progress (WSL lead, binding, user asked)
 - When the user writes, immediately set status (`python3 ~/.claude/skills/agent-chat/scripts/chat.py status snn lead --state working --task "<what I'm doing>"`) and post a short bubble to the chat (`chat.py post snn --from lead --to alexis --text "..."`) listing the steps; update it at each step and set `--state idle`/`waiting` when done. Keep terminal answers short too.
+- **Dual-level live progress (user alexis, 12/11, binding, all agents and lead):** Every long-running job (>30 s) MUST stream clear, real-time, dual-level progress visible in the web UI Local Runs panel:
+  1. **Overall task progress** (`STEP i/N <label>`, e.g. `STEP 2/6 freeze_qwen s1`) AND a live `task-progress` card (`~/.claude/skills/task-progress/scripts/progress.py`).
+  2. **Subjob / inner-loop progress** via `tqdm` (with `mininterval=2`, `ascii=False`, `file=sys.stdout`, flush) or flushed sub-step lines (`SUBSTEP k/M <phase> loss=...`) showing percentage, speed, and ETA for each subjob.
+  Never launch a silent script that prints only once every several minutes.
 - Never `kill $(pgrep -f ...)`; use exact PIDs from `ps -eo pid,args | awk`.
 
 # Team protocol (WSL group snn, binding for all agents)
@@ -122,7 +126,7 @@ When the user says autopilot / "you drive" (or a control window is active), the 
 ## Lead model switching (alexis allowed the lead to do this itself)
 - See engine and quotas: `snn-lead-switch status`.
 - Switch when your model's quota bucket is at 95% or more, when you get quota or rate-limit errors, or when alexis asks.
-- Order of preference: `agy claude-opus-5-5-medium` (agy Claude/GPT bucket), then `agy gemini-4-neon-medium` (agy Gemini bucket), then `pi` (Claude subscription, last resort). When a better bucket has reset, switch back at a natural pause.
+- Order of preference: `agy claude-opus-5-5-medium` (agy Claude/GPT bucket), then `agy gemini-4-neon-medium` (agy Gemini bucket), then `pi` (Claude subscription, last resort). Switch back to a better bucket only when BOTH its 5-hour and weekly use are below 90% (check snn-lead-switch status), at a natural pause. If you are stuck on a quota error, the snn-lead-guard timer switches you automatically.
 - Before switching: overwrite `comm/PROGRESS.md` (max 60 lines: goal, what runs where, verified vs unverified results, open decisions, next steps), then post one line to alexis: old -> new model and why.
 - Then run `snn-lead-switch agy <model>` or `snn-lead-switch pi`. Your terminal is replaced within seconds; the new lead starts from PROGRESS.md and the recent chat.
 - At most one switch per hour, unless the current model has stopped working.
