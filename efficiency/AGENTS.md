@@ -12,7 +12,7 @@
 # Delegation, Cluster & Watchdog
 - Lead stays available & ALWAYS delegates: NEVER do worker tasks (coding, audits, cleanups, disk/log checks) directly as lead — ALWAYS spawn a sub-agent via `spawn_auto.py`. (`sleep` <=30s, foreground <=60s, never run GPU/torch/heavy jobs in lead terminal; check `free -m` + `ps` before spawn/`Pool`; `Pool<=4`, `<=6 GB` VRAM).
 - Spawn via `spawn_auto.py` (free chain + allowlist; ask user before spawning unless autopilot/watcher; children local-only). Smoke-test edited science scripts (`agy_lab/comm/smoke.sh`) before cluster; only `agy_lab/comm/watcher.py` submits cluster jobs; Duo via `hc run --bg` + `hc send <t> "1"`.
-- Runs >1 min: flush `*.jsonl` per unit, checkpoint, and support `--resume`. Keep `STATE.md` updated; quote only verified numbers; stop after 5 distinct failed ideas.
+- Runs >1 min: flush `*.jsonl` per unit, checkpoint, and support `--resume`. Keep `STATE.md` updated; quote only verified numbers; never swallow exceptions silently (always log/surface errors); stop after 5 distinct failed ideas.
 - Watchdog: check `ps -p $(cat /tmp/watchdog.pid)` every turn; 1-line verdict on alerts. Never ask for a pick (pick best next step; stop only for protected paths, Duo, or quota).
 - Lead switching: at >=95% bucket, quota error, or user request (max 1/hr); update `comm/PROGRESS.md` (<=60 lines) + post 1 line to alexis first.
 - On user message: `chat.py status snn lead --state working --task "..."`; post fluent 1-line headline + short blocks to alexis; set `idle`/`waiting` when done.
