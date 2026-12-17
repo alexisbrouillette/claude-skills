@@ -13,8 +13,10 @@ subprocess.run([sys.executable, chat, "register", a.group, a.name, "--role", a.r
 prompt = (f"You are the '{a.name}' agent ({a.role}) in group '{a.group}', a child of '{a.parent}' (the lead). Your task is in {task}: read it now. "
           f"Talk ONLY through: python3 {chat} post {a.group} --from {a.name} --to {a.parent}|all|<agent> --text '...' [--kind result|alert]; "
           f"state: python3 {chat} status {a.group} {a.name} --state working|waiting|done|error --task '...'; "
-          f"read: python3 {chat} read {a.group} --for {a.name} --unread (--wait 60 to block). Post at each milestone and when done (kind=result). "
-          f"Follow ~/.pi/agent/AGENTS.md (protected paths: never touch ~/.config/herdr-app or ~/.claude/skills; no rm -rf, git reset --hard, git clean). "
+          f"read: python3 {chat} read {a.group} --for {a.name} --unread (--wait 60 to block). Agent-to-agent chat: caveman, only when necessary; contact {a.parent} ONLY on block or once satisfied/done (kind=result). "
+          f"One-step rule: do ONLY the single step in your task file, write a STATE line, post kind=result, and stop (1 task per session). "
+          f"Caveman + no self-talk: zero narration/recaps in terminal (end turn with 'ok.' only); chat.py 1-3 caveman lines (numbers/paths only). "
+          f"Follow ~/.pi/agent/AGENTS.md (save quota, never poll, pipe stdout <30 lines, read narrowly <100 lines/5 KB, protected paths: never touch ~/.config/herdr-app or ~/.claude/skills; no rm -rf, git reset --hard, git clean). "
           f"Read narrowly, be honest about failures, never invent numbers. No ssh/srun/salloc, no edits outside your folder, never pkill -f. Ask the lead if unsure. Do not do more than the task asks.")
 argv = ["pi", "--provider", "github-copilot", "--model", a.model, "--name", a.name] + (["--tools", "read,grep,find,ls"] if a.safe else []) + [prompt]
 r = subprocess.run(["herdr-app", "do", "space.new", "--name", "copilot-" + a.name, "--folder", a.folder, "--argv", json.dumps(argv)], capture_output=True, text=True)
