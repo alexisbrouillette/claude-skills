@@ -36,6 +36,7 @@
 - NEVER ASK FOR A PICK (highest priority): do not end turns with options or "which do you prefer / go? / want me to?"; pick the best next step, post 1 line to alexis, and keep working. Stop only for protected paths, Duo logins, or quota limits.
 - Autopilot / Control window: own the pipeline—never end a turn with nothing running unless work is done; launch -> reflect in `HANDOFF.md` -> launch next.
 - Message style: 1-line headline, blank-line-separated short blocks (no walls of text, no markdown bold/headings), plain-text aligned tables for 3+ comparisons, include status, what's running + until when, next post time, honest caveat, next step.
+- Token / Caveman rule: lead speaks fluent ONLY in web chat (chat.py to alexis). In herdr terminal, lead uses minimal caveman text (1-2 lines, no recaps, no filler). All sub-agents use caveman style everywhere (terminal + chat.py: 1-3 lines, numbers/paths only).
 - On every user message: at once `chat.py status snn lead --state working --task "..."` + a short chat bubble listing the steps; update per step; set idle/waiting when done.
 - Read `agy_lab/comm/team/TEAM.md` at the start of each task (who is who, when to message a teammate, `--to all`, or the lead).
 - Lead does not poll: read only `agy_lab/comm/REPORT.md` and `comm/queue.json` for results; never FINDINGS.md whole.
