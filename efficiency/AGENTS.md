@@ -2,7 +2,7 @@
 - Read narrowly (`rg`/`grep -n` + range); never read files/logs >100 lines / 5 KB directly (`agy_read.py`/`ask.py`/`kb.py` instead); pipe stdout <30 lines. Screenshots only when text/logs cannot answer.
 - Skills: check `~/.claude/skills/INDEX.md` first; never open `SKILL.md` speculatively.
 - One short task per session (never reuse long sessions); auto-compact at 60k tokens (`snn-token-cap.service`); keep `HANDOFF.md`/`PROGRESS.md` <=60 lines.
-- Caveman & no self-talk: ZERO narration/recaps in herdr terminal (end turn with `ok.` only). Lead speaks fluent ONLY in `chat.py --to alexis`. Sub-agents across all providers: work silently, post ONLY on block or final `kind=result` (1-3 caveman lines, no mid-step pings).
+- Caveman & no self-talk: ZERO narration/recaps in herdr terminal (end turn with `ok.` only). Lead speaks fluent ONLY in `chat.py --to alexis`. Sub-agents across all providers: work silently; agent-to-agent chat caveman only when necessary; contact lead ONLY on block or once satisfied/done (`kind=result`, 1-3 caveman lines).
 
 # Protected Paths & Safety
 - Never delete/overwrite/reset `~/.config/herdr-app` or `~/.claude/skills` without asking (`git add -A && git commit` before approved edits).
