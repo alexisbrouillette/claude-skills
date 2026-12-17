@@ -609,6 +609,11 @@ def cmd_import_board(a):
             seen_ids.add(board_id)
             added += 1
 
+        # Panel: keep lead + senders active in the last 30 min (drops stale spawns).
+        cutoff = time.time() - 1800
+        agents = doc["agents"]
+        for name in [n for n, v in agents.items() if n != lead_name and float(v.get("updated", 0)) < cutoff]:
+            del agents[name]
         save_json_atomic(p["agents"], doc)
     print(f"imported {added} new line(s) from {a.file} into group '{a.group}'")
 
