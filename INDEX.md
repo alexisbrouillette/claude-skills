@@ -13,3 +13,4 @@ Open a skill's SKILL.md only when its row matches the request. (SKILL.md sizes a
 
 Always-on rules live in `efficiency/AGENTS.md` (linked as `~/.pi/agent/AGENTS.md`), not in a skill.
 | `team-manager` | Team leaders in the snn arena (lang, mem): list/spawn/kill/respawn team agents, max 6 per team. |
+| `frontend-ui-design` | Designing, building, or reviewing general frontend UI: pages, components, CSS, design tokens, responsive layout, accessibility, visual polish, browser verification | Bioscope-specific indicator/design-system work (use `bq-impact`); backend-only or non-UI tasks | ~900 words |
