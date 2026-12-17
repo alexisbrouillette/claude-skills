@@ -7,7 +7,7 @@
 # Protected Paths & Safety
 - Never delete/overwrite/reset `~/.config/herdr-app` or `~/.claude/skills` without asking (`git add -A && git commit` before approved edits).
 - No `rm -rf`, `git reset --hard`, `git clean`, or `chattr`/`chmod` outside project without approval. Never `kill $(pgrep -f ...)` (exact PIDs only).
-- Clean temp agents/scripts/runs as you go (`hc ls`, `ps`). Never start `web/snn_web_new.py` by hand (`systemctl --user restart snn-web-new`).
+- Clean temp agents/scripts/runs as you go (`hc ls`, `ps`); delete intermediate caches/checkpoints once verified to keep `agy_lab` lean. Never start `web/snn_web_new.py` by hand (`systemctl --user restart snn-web-new`).
 
 # Delegation, Cluster & Watchdog
 - Lead stays available (`sleep` <=30s, foreground <=60s, never run GPU/torch/heavy jobs in lead terminal; check `free -m` + `ps` before spawn/`Pool`; `Pool<=4`, `<=6 GB` VRAM).
