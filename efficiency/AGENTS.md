@@ -21,3 +21,6 @@
 - Codebase question (architecture, file relations, where X is used)? Query graphify FIRST: `graphify query "<question>" --graph <repo>/agy_lab/comm/graphify-out/graph.json`.
 - Grep SECOND: only to confirm a hit or when the graph lacks the file; rebuild with `graphify update <path> --no-cluster` (no LLM, ~1 min).
 - snn graph: `agy_lab/comm/graphify-out/graph.json` (39812 nodes, 59880 edges, 3802 code files).
+
+# Lead Session Rollover
+- Lead only: after each finished sub-task, update `comm/PROGRESS.md` (<=60 lines), then respawn a fresh lead session (`snn-lead-switch pi`, no --continue). New session reads ONLY PROGRESS.md + unread chat and continues Next steps.
