@@ -16,3 +16,8 @@
 - Watchdog: check `ps -p $(cat /tmp/watchdog.pid)` every turn; 1-line verdict on alerts. Never ask for a pick (pick best next step; stop only for protected paths, Duo, or quota).
 - Lead switching: at >=95% bucket, quota error, or user request (max 1/hr); update `comm/PROGRESS.md` (<=60 lines) + post 1 line to alexis first.
 - On user message: `chat.py status snn lead --state working --task "..."`; post fluent 1-line headline + short blocks to alexis; set `idle`/`waiting` when done.
+
+# Codebase Questions (graphify)
+- Codebase question (architecture, file relations, where X is used)? Query graphify FIRST: `graphify query "<question>" --graph <repo>/agy_lab/comm/graphify-out/graph.json`.
+- Grep SECOND: only to confirm a hit or when the graph lacks the file; rebuild with `graphify update <path> --no-cluster` (no LLM, ~1 min).
+- snn graph: `agy_lab/comm/graphify-out/graph.json` (39812 nodes, 59880 edges, 3802 code files).
