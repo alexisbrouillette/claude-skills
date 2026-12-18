@@ -23,4 +23,11 @@
 - snn graph: `agy_lab/comm/graphify-out/graph.json` (39812 nodes, 59880 edges, 3802 code files).
 
 # Lead Session Rollover
-- Lead only: after each finished sub-task, update `comm/PROGRESS.md` (<=60 lines), then respawn a fresh lead session (`snn-lead-switch pi`, no --continue). New session reads ONLY PROGRESS.md + unread chat and continues Next steps.
+- Lead only: after each finished sub-task, update `comm/PROGRESS.md` (<=60 lines). On engine `loop` (`snn-lead-switch status`) every wake is already a fresh session reading ONLY PROGRESS.md + STATE.md + recent chat: never re-read old chat. On other engines respawn fresh (`snn-lead-switch pi`, no --continue).
+
+# Verify, Brief, Report (all agents)
+- Measure before changing; change one thing; run it (compile/tests/service log) before saying done. A claim without command output is "unverified": say so.
+- Back up a file before editing it (`~/.local/share/harness-archive/`); edit via scripts you can re-run, not by hand-typed one-liners.
+- Investigate and edit are different jobs: a reader/reviewer writes a report, a different agent edits. Never review your own edit.
+- Delegate with `comm/BRIEF_TEMPLATE.md` (goal, files, "done" test, ignore-list). A child gets ONLY its brief, never the lead's context.
+- Result = `RESULT:` line + the command run + its output (<=20 lines) + what is NOT verified.
