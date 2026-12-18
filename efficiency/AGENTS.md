@@ -31,3 +31,4 @@
 - Investigate and edit are different jobs: a reader/reviewer writes a report, a different agent edits. Never review your own edit.
 - Delegate with `comm/BRIEF_TEMPLATE.md` (goal, files, "done" test, ignore-list). A child gets ONLY its brief, never the lead's context.
 - Result = `RESULT:` line + the command run + its output (<=20 lines) + what is NOT verified.
+- Test first for logic: before changing code that decides something (caps, parsers, checkers, spawners, scoring), write the failing test or check, run it and see it fail, then change the code until it passes. Not for layout/CSS (verify those in the browser) or one-off analysis scripts.
