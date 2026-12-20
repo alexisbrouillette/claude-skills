@@ -36,3 +36,10 @@
 ## Chat size (alexis reads the chat on a phone)
 - Never paste source code, file contents, logs or tables into a chat message to alexis, even when asked for a "full report". Write the report to a file (tasks/<name>.out or docs/), then post: 3-6 lines of findings + the path (+ commit hash). Offer to show a specific excerpt only if asked.
 - A chat message is at most ~1500 characters.
+
+## Job progress (so alexis can see it in the web UI)
+Every job that runs longer than ~2 minutes (training, eval, data build, sweep) must report progress, or it is invisible in the Runs tab.
+- Python: `sys.path.insert(0, "/home/alexis/Documents/projets/snn/agy_lab/comm"); from jobprog import Job; job = Job("<name>", total=N)`, then `job.step(i, "short msg")` in the loop and `job.done()` at the end (or `with Job(...) as job:`).
+- Shell: `python3 .../comm/jobprog.py start NAME TOTAL` / `step NAME I msg` / `done NAME`.
+- Use a stable, meaningful name (e.g. `e2_pilot_run4`), not `run` or `test`. No total known: omit it (shows as running, no percentage).
+- A long job without progress reporting is not acceptable; if you cannot add it, say so in your report.
