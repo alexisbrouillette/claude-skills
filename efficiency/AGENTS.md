@@ -32,3 +32,7 @@
 - Delegate with `comm/BRIEF_TEMPLATE.md` (goal, files, "done" test, ignore-list). A child gets ONLY its brief, never the lead's context.
 - Result = `RESULT:` line + the command run + its output (<=20 lines) + what is NOT verified.
 - Test first for logic: before changing code that decides something (caps, parsers, checkers, spawners, scoring), write the failing test or check, run it and see it fail, then change the code until it passes. Not for layout/CSS (verify those in the browser) or one-off analysis scripts.
+
+## Chat size (alexis reads the chat on a phone)
+- Never paste source code, file contents, logs or tables into a chat message to alexis, even when asked for a "full report". Write the report to a file (tasks/<name>.out or docs/), then post: 3-6 lines of findings + the path (+ commit hash). Offer to show a specific excerpt only if asked.
+- A chat message is at most ~1500 characters.
