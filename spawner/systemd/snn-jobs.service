@@ -1,0 +1,9 @@
+[Unit]
+Description=SNN jobs daemon
+[Service]
+WorkingDirectory=%h/Documents/projets/snn/agy_lab/comm
+ExecStart=/usr/bin/python3 %h/Documents/projets/snn/agy_lab/comm/jobs_daemon.py
+Restart=always
+RestartSec=5
+[Install]
+WantedBy=default.target

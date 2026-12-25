@@ -1,0 +1,8 @@
+[Unit]
+Description=SNN token/time cap for sub-agents (60k tokens or 60 min; hard stop 500k)
+[Service]
+ExecStart=/usr/bin/python3 /home/alexis/Documents/projets/snn/agy_lab/comm/token_cap.py --enforce --loop 60
+Restart=always
+RestartSec=5
+[Install]
+WantedBy=default.target

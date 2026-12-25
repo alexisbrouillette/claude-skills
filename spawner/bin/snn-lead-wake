@@ -1,0 +1,9 @@
+#!/bin/bash
+# Wake the short-session lead later (engine "loop").   usage: snn-lead-wake <minutes> <reason...>
+m=${1:?usage: snn-lead-wake <minutes> <reason>}; shift
+python3 - "$m" "$*" <<'EOF'
+import json, os, sys, time
+d = os.path.expanduser("~/.cache/snn-lead-loop"); os.makedirs(d, exist_ok=True)
+open(d + "/timers.jsonl", "a").write(json.dumps({"due": time.time() + float(sys.argv[1]) * 60, "reason": sys.argv[2][:300]}) + "\n")
+print("lead will be woken in", sys.argv[1], "min")
+EOF

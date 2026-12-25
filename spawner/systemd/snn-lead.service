@@ -1,0 +1,9 @@
+[Unit]
+Description=Start the SNN lead agent (pi, last session) in herdr terminal lead-wsl
+After=default.target
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=%h/.local/bin/snn-lead-start
+[Install]
+WantedBy=default.target

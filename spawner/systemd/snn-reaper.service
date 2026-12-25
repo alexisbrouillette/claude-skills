@@ -1,0 +1,6 @@
+[Unit]
+Description=Archive finished agents in the chat panel, close terminals of done agents (no LLM)
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/Documents/projets/snn/agy_lab/comm/agent_reaper.py --group snn
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin

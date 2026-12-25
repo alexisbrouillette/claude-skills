@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+"""snn-sublead: run one milestone as a sub-lead (long headless pi session) with a few pinned superpowers skills.
+
+  snn-sublead start NAME SPEC.md [--engine anthropic/claude-sonnet-5-5] [--think medium] [--hours 2]
+  snn-sublead status
+  snn-sublead stop NAME        (only stops a sub-lead started by this tool)
+
+The lead writes SPEC.md first (comm/sublead/SPEC_TEMPLATE.md). The sub-lead reports to the lead in chat.
+Rules that override superpowers: comm/sublead/SUBLEAD_RULES.md.
+"""
+import os, sys, json, time, signal, subprocess, argparse, re
+
+H = os.path.expanduser("~")
+PATH = f"{H}/.local/node/bin:{H}/.pi/agent/bin:{H}/.local/bin:/usr/local/bin:/usr/bin:/bin"
+COMM = f"{H}/Documents/projets/snn/agy_lab/comm"
+RULES = f"{COMM}/sublead/SUBLEAD_RULES.md"
+SP = f"{H}/.local/share/superpowers/repo/skills"
+SKILLS = ["verification-before-completion", "systematic-debugging", "writing-plans", "subagent-driven-development"]
+CHAT = f"{H}/.claude/skills/agent-chat/scripts/chat.py"
+JOBPROG = f"{COMM}/jobprog.py"
+RUN = f"{H}/.cache/snn-sublead"
+CWD = f"{H}/Documents/projets/snn"
+
+
+def post(frm, to, text, kind="msg"):
+    subprocess.run(["python3", CHAT, "post", "snn", "--from", frm, "--to", to, "--no-auto-reply", "--kind", kind, "--text", text],
+                   capture_output=True, timeout=30)
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0); return True
+    except OSError:
+        return False
+
+
+def meta(name):
+    try:
+        return json.load(open(f"{RUN}/{name}.json"))
+    except Exception:
+        return None
+
+
+def cmd_start(a):
+    if not re.fullmatch(r"[A-Za-z0-9_\-]{1,40}", a.name):
+        sys.exit("bad NAME (letters, digits, _ -)")
+    spec = os.path.abspath(os.path.expanduser(a.spec))
+    if not os.path.isfile(spec):
+        sys.exit("spec not found: " + spec)
+    for s in SKILLS:
+        if not os.path.isfile(f"{SP}/{s}/SKILL.md"):
+            sys.exit("superpowers skill missing: " + s)
+    os.makedirs(RUN, exist_ok=True)
+    m = meta(a.name)
+    if m and alive(m.get("pid", 0)):
+        sys.exit(f"{a.name} already running (pid {m['pid']})")
+    prov, _, model = a.engine.partition("/")
+    prompt = (f"You are sub-lead '{a.name}'. Read your rules ({RULES}, already in your system prompt) and your SPEC at {spec}. "
+              f"The spec is binding. Write a short plan (writing-plans), execute it with workers (subagent-driven-development, within the rules' caps), "
+              f"verify everything yourself, then post a final report to the lead. Post a one-line status to the lead every 30 min.")
+    pi = ["pi", "--provider", prov, "--model", model, "--thinking", a.think,
+          "--session-dir", f"{H}/.pi/agent/sublead-sessions/{a.name}",
+          "--tools", "read,bash,edit,write,subagent", "--append-system-prompt", RULES]
+    for s in SKILLS:
+        pi += ["--skill", f"{SP}/{s}"]
+    pi += ["-p", "--", prompt]
+    log = f"{RUN}/{a.name}.log"
+    secs = int(a.hours * 3600)
+    # wrapper: jobprog start -> run (timeout) -> jobprog done/fail -> final chat line if the sub-lead did not report
+    script = f"""
+export PATH={PATH}
+cd {CWD}
+python3 {JOBPROG} start sublead-{a.name} >/dev/null 2>&1
+timeout {secs} "$@" >> {log} 2>&1
+rc=$?
+if [ $rc -eq 0 ]; then python3 {JOBPROG} done sublead-{a.name} >/dev/null 2>&1; else python3 {JOBPROG} fail sublead-{a.name} "rc=$rc" >/dev/null 2>&1; fi
+python3 {CHAT} post snn --from sublead-{a.name} --to lead --no-auto-reply --kind status --text "[sublead {a.name} ended rc=$rc] (124 = wall-clock cap). Log: {log}"
+"""
+    p = subprocess.Popen(["bash", "-c", script, "x"] + pi, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True, env={**os.environ, "PATH": PATH})
+    json.dump({"name": a.name, "pid": p.pid, "spec": spec, "engine": a.engine, "think": a.think, "hours": a.hours,
+               "started": time.time(), "log": log}, open(f"{RUN}/{a.name}.json", "w"))
+    post(f"sublead-{a.name}", "lead", f"[sublead {a.name} started] engine {a.engine} {a.think}, cap {a.hours} h, spec {spec}", "status")
+    print(f"started {a.name} (pid {p.pid}); log {log}")
+
+
+def cmd_status(a):
+    if not os.path.isdir(RUN):
+        print("no sub-leads"); return
+    for f in sorted(os.listdir(RUN)):
+        if f.endswith(".json"):
+            m = meta(f[:-5])
+            up = int(time.time() - m["started"]) // 60
+            print(f"{m['name']:20} {'RUNNING' if alive(m['pid']) else 'ended  '} {up:4d} min  {m['engine']} {m['think']}  {m['spec']}")
+
+
+def cmd_stop(a):
+    m = meta(a.name)
+    if not m:
+        sys.exit("unknown sub-lead")
+    if alive(m["pid"]):
+        os.killpg(os.getpgid(m["pid"]), signal.SIGTERM)
+        print("stopped", a.name)
+    else:
+        print("not running")
+
+
+ap = argparse.ArgumentParser()
+sub = ap.add_subparsers(dest="c", required=True)
+s = sub.add_parser("start"); s.add_argument("name"); s.add_argument("spec")
+s.add_argument("--engine", default="anthropic/claude-sonnet-5-5"); s.add_argument("--think", default="medium")
+s.add_argument("--hours", type=float, default=2.0); s.set_defaults(f=cmd_start)
+sub.add_parser("status").set_defaults(f=cmd_status)
+s = sub.add_parser("stop"); s.add_argument("name"); s.set_defaults(f=cmd_stop)
+a = ap.parse_args()
+a.f(a)

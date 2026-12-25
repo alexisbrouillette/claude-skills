@@ -1,0 +1,10 @@
+[Unit]
+Description=SNN result checker (no LLM): flags unproven results to the lead
+
+[Service]
+ExecStart=/usr/bin/python3 %h/Documents/projets/snn/agy_lab/comm/result_check.py --loop 20
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target

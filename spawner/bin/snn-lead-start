@@ -1,0 +1,16 @@
+#!/bin/bash
+# Start the SNN lead in herdr terminal 'lead-wsl' if it is not running.
+# Engine is chosen in ~/.config/snn/lead-engine: "pi" (default, resumes last pi session), "agy <model>" or "opencode <model>".
+#   switch: snn-lead-switch agy claude-opus-5-5-medium   |   snn-lead-switch pi   |   snn-lead-switch opencode
+export PATH="$HOME/.local/node/bin:$HOME/.pi/agent/bin:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"
+if hc ls --json 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if any((t.get("name") or "")=="lead-wsl" and t.get("state")=="live" for t in d.get("terminals",[])) else 1)'; then
+  echo "lead-wsl already running"; exit 0
+fi
+ENGINE=$(awk 'NR==1{print $1}' "$HOME/.config/snn/lead-engine" 2>/dev/null)
+case "$ENGINE" in
+  agy) RUN="$HOME/.local/bin/snn-lead-agy" ;;
+  opencode) RUN="$HOME/.local/bin/snn-lead-opencode" ;;
+  loop) RUN="$HOME/.local/bin/snn-lead-loop" ;;
+  *)   RUN="$HOME/.local/bin/snn-lead-pi" ;;
+esac
+hc run --bg --no-parent --name lead-wsl --cwd "$HOME/Documents/projets/snn" "$RUN"

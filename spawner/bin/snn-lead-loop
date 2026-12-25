@@ -1,0 +1,200 @@
+#!/usr/bin/env python3
+"""snn-lead-loop: the SNN lead as SHORT STATELESS SESSIONS (engine "loop").
+
+Why: every model call re-sends the whole conversation. A long-lived lead grows to 100-500k tokens and every wake-up
+re-reads all of it. Here the lead has no long conversation: its memory is comm/PROGRESS.md + the web chat.
+This wrapper owns the terminal 'lead-wsl'. Everything that used to be typed into the lead (chat-notify, watchdog,
+truth, autopilot ... via `hc send lead-wsl`) arrives on this program's stdin. It batches those events (alexis = about
+3 s, everything else = 90 s) and runs ONE fresh headless pi session per batch (~10-20k tokens), then exits that session.
+Timers: `snn-lead-wake <minutes> <reason>`.   Config: ~/.config/snn/lead-engine = "loop <provider/model> <thinking>"."""
+import json, os, re, select, subprocess, sys, termios, time, tty
+
+H = os.path.expanduser("~")
+C = f"{H}/Documents/projets/snn/agy_lab/comm"
+CHATPY = f"{H}/.claude/skills/agent-chat/scripts/chat.py"
+CHATLOG = f"{H}/.cache/agent-chat/snn/chat.jsonl"
+D = f"{H}/.cache/snn-lead-loop"; os.makedirs(D, exist_ok=True)
+TIMERS, RUNS, LAST, STATE = f"{D}/timers.jsonl", f"{D}/runs.log", f"{D}/last_run.json", f"{D}/state"
+SDIR = f"{H}/.pi/agent/lead-sessions"; os.makedirs(SDIR, exist_ok=True)
+URGENT_QUIET_S, DEBOUNCE_S, MAX_WAIT_S, RUN_TIMEOUT_S, EVENT_CAP = 3, 90, 300, 900, 30000
+os.environ["PATH"] = f"{H}/.local/node/bin:{H}/.pi/agent/bin:{H}/.local/bin:/usr/local/bin:/usr/bin:/bin"
+os.chdir(f"{H}/Documents/projets/snn")
+
+ESC = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[@-_]")
+HINT = re.compile(r"\n*\(alexis only sees the web chat[^)]*\)\s*", re.S)
+URGENT = re.compile(r"(?im)^\s*(alexis\s*:|\[PRIORITY)")
+
+
+def cfg():
+    try: p = open(f"{H}/.config/snn/lead-engine").read().split()
+    except Exception: p = []
+    model = p[1] if len(p) > 1 else "anthropic/claude-haiku-5-5"
+    think = p[2] if len(p) > 2 else "low"
+    prov, _, mid = model.partition("/")
+    return prov, mid, think
+
+
+def read(path, cap):
+    try: return open(path, errors="ignore").read()[-cap:] if cap < 0 else open(path, errors="ignore").read()[:cap]
+    except Exception: return "(missing)"
+
+
+def chat_tail(n=8):
+    rows = []
+    try:
+        for l in open(CHATLOG, errors="ignore").read().splitlines()[-600:]:
+            try: m = json.loads(l, strict=False)
+            except Exception: continue
+            if m.get("kind") == "status": continue
+            if m.get("from") == "alexis" or (m.get("from") == "lead" and m.get("to") == "alexis"):
+                rows.append("[%s] %s: %s" % (time.strftime("%H:%M", time.localtime(float(m.get("ts", 0)))), m.get("from"), str(m.get("text", "")).replace("\n", " ")[:350]))
+    except Exception: pass
+    return "\n".join(rows[-n:]) or "(none)"
+
+
+def set_state(state, task=""):
+    """State file only (the web reads it). No chat status posts: they would add 2 chat messages per wake."""
+    try: open(STATE, "w").write(state)
+    except Exception: pass
+
+
+def due_timers(now):
+    out, keep = [], []
+    try:
+        for l in open(TIMERS):
+            try: t = json.loads(l)
+            except Exception: continue
+            (out if t.get("due", 0) <= now else keep).append(t)
+        if out: open(TIMERS, "w").write("".join(json.dumps(t) + "\n" for t in keep))
+    except FileNotFoundError: pass
+    return out
+
+
+def autopilot_banner():
+    """If snn-autopilot is active, every wake must know: no questions, keep following the plan."""
+    try:
+        s = json.load(open(f"{H}/.cache/snn-autopilot/state.json"))
+        if s.get("active") and s.get("until", 0) > time.time():
+            ch = (" Spawn children with: spawn_auto.py snn <name> --model %s --allow-paid --task-file <brief>." % s["children"]) if s.get("children") else ""
+            return ("AUTOPILOT ACTIVE until %s: Alexis is away and will not answer. Do NOT ask permission or wait for him; make small rulings yourself "
+                    "(record 'Ruling: ...' in PROGRESS.md); skip steps that need him (Duo, signing, money) and list them as BLOCKED; "
+                    "keep the plan moving. When the whole plan is finished run: snn-autopilot done \"<summary>\".%s %s\n"
+                    % (time.strftime("%H:%M", time.localtime(s["until"])), ch, ("ALEXIS'S RULES: " + s["note"]) if s.get("note") else ""))
+    except Exception:
+        pass
+    return ""
+
+
+def build(events):
+    ev = "\n".join(events)[:EVENT_CAP]
+    return f"""You are 'lead' of the SNN research project. You are STATELESS: this is a fresh short session. Your memory is {C}/PROGRESS.md (below) and the chat.
+Time now: {time.strftime('%a %H:%M')}. Alexis sees ONLY the web chat. To answer him: python3 {CHATPY} post snn --from lead --to alexis --text '...' (short, plain, no tilde characters). Post before any long wait.
+Rules from AGENTS.md are loaded. Max 4 children, spawn only via {C}/spawn_auto.py. NEVER wait or poll in this session: start the job/child, write what you are waiting for in PROGRESS.md, then to be woken later run: snn-lead-wake <minutes> "<why>". Watchers also wake you on child results, job end and alerts.
+{autopilot_banner()}If alexis asks for autopilot / "keep going for N hours / the night", YOU start it (you have bash): `snn-autopilot start --hours N --quota 90 --children anthropic/claude-haiku-5-5:low --plan <checklist file>` (write the plan as a checklist file first: one `- [ ]` line per step, in {C}/docs/AUTOPILOT_PLAN.md; if he gave no plan, derive it from docs/ROADMAP.md and PROGRESS.md next steps), then post one line to him. Autopilot only runs while it is started: without that command nothing nudges you overnight. Under autopilot never wait for his ok; BLOCKED steps are skipped, not waited on.
+Do ONLY what the events below need. Read files narrowly (rg + line ranges). Mark results you did not re-run yourself as UNVERIFIED.
+Before finishing, if anything changed, OVERWRITE {C}/PROGRESS.md (max 60 lines: goal, what runs where, verified vs unverified results, open decisions, next steps, what you are waiting for). Finish with the single word: ok.
+
+=== PROGRESS.md ===
+{read(C + '/PROGRESS.md', 9000)}
+=== STATE.md (clusters) ===
+{read(C + '/STATE.md', 1500)}
+=== last chat with alexis ===
+{chat_tail()}
+=== EVENTS ({len(events)}) ===
+{ev}
+"""
+
+
+def chat_size():
+    try: return os.path.getsize(CHATLOG)
+    except Exception: return 0
+
+
+def posted_to_alexis(offset):
+    """Did the lead post to alexis (not a status line) since byte offset?"""
+    try:
+        with open(CHATLOG, "rb") as f:
+            f.seek(offset); new = f.read().decode("utf-8", "ignore")
+    except Exception: return True
+    for l in new.splitlines():
+        try: m = json.loads(l, strict=False)
+        except Exception: continue
+        if m.get("from") == "lead" and m.get("to") == "alexis" and m.get("kind") != "status": return True
+    return False
+
+
+def wake(events, why):
+    prov, mid, think = cfg()
+    prompt = build(events)
+    set_state("working", "wake: " + why)
+    t0 = time.time(); off = chat_size()
+    cmd = ["pi", "--provider", prov, "--model", mid, "--thinking", think, "--session-dir", SDIR,
+           "--tools", "read,bash,edit,write,subagent", "-p", "--", prompt]
+    try:
+        p = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=RUN_TIMEOUT_S)
+        rc, out, err = p.returncode, p.stdout, p.stderr
+    except subprocess.TimeoutExpired:
+        rc, out, err = 124, "", "timeout after %ds" % RUN_TIMEOUT_S
+    except Exception as e:
+        rc, out, err = 1, "", "launch failed: %r" % e
+    secs = int(time.time() - t0)
+    tail = (err + "\n" + out)[-700:]
+    rec = {"ts": time.time(), "rc": rc, "secs": secs, "events": len(events), "prompt_chars": len(prompt), "why": why, "tail": tail}
+    open(LAST, "w").write(json.dumps(rec))
+    open(RUNS, "a").write(json.dumps({k: v for k, v in rec.items() if k != "tail"}) + "\n")
+    print("[%s] wake done rc=%s %ds prompt=%dk chars | %s" % (time.strftime("%H:%M:%S"), rc, secs, len(prompt) // 1000, " ".join(out.split())[-260:] or err[-260:]), flush=True)
+    # Safety net: alexis only sees the web chat. If he wrote and the lead answered only in the terminal, relay it.
+    if why.startswith("urgent") and rc == 0 and not posted_to_alexis(off):
+        reply = re.sub(r"(?im)^\s*ok\.?\s*$", "", out).strip()
+        if len(reply) > 3:
+            try: subprocess.run(["python3", CHATPY, "post", "snn", "--from", "lead", "--to", "alexis", "--text", "[auto-relay] " + reply[:1500]], capture_output=True, timeout=20)
+            except Exception: pass
+    set_state("done", "")
+
+
+def main():
+    fd = sys.stdin.fileno()
+    old = termios.tcgetattr(fd) if os.isatty(fd) else None
+    if old: tty.setcbreak(fd)
+    prov, mid, think = cfg()
+    print("snn-lead-loop: short-session lead on %s/%s (%s). Events from chat/watchers are batched here." % (prov, mid, think), flush=True)
+    set_state("done")
+    try: recent = time.time() - json.load(open(LAST)).get("ts", 0) < 600
+    except Exception: recent = False
+    text, extra, first, last = "", [], None, 0.0
+    startup = not recent  # a quick restart (code reload) does not need another startup wake
+    if startup:
+        extra = ["[startup] The short-session lead just started (or was restarted). Continue PROGRESS.md next steps if any; post ONE line to alexis that the lead is live."]
+        first, last = time.time() - 60, time.time() - 60
+    try:
+        while True:
+            r, _, _ = select.select([fd], [], [], 2.0)
+            now = time.time()
+            if r:
+                data = os.read(fd, 65536)
+                if not data: sys.exit(0)  # terminal closed: the guard respawns us
+                chunk = ESC.sub("", data.decode("utf-8", "ignore").replace("\r", "\n"))
+                chunk = HINT.sub("\n", chunk)
+                chunk = "\n".join(l for l in chunk.split("\n") if not l.strip().startswith("/compact"))
+                if chunk.strip():
+                    text += chunk; last = now
+                    if first is None: first = now
+            for t in due_timers(now):
+                extra.append("[timer] " + t.get("reason", "")); first = first or now; last = min(last, now - URGENT_QUIET_S - 1)
+            if first is None: continue
+            full = text + "\n".join(extra)
+            urgent = startup or bool(URGENT.search(full))
+            quiet = now - last >= URGENT_QUIET_S
+            waited = now - first
+            if quiet and (urgent or waited >= DEBOUNCE_S or waited >= MAX_WAIT_S):
+                events = ([x for x in extra] + ([text.strip()] if text.strip() else []))
+                why = "urgent (alexis)" if urgent and not startup else ("startup" if startup else "batch")
+                text, extra, first, last, startup = "", [], None, 0.0, False
+                try: wake(events, why)
+                except Exception as e: print("wake error: %r" % e, flush=True); time.sleep(5)
+    finally:
+        if old: termios.tcsetattr(fd, termios.TCSADRAIN, old)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,10 @@
+[Unit]
+Description=Keep cluster ssh logins alive (press Duo 1 only)
+[Service]
+WorkingDirectory=%h/Documents/projets/snn/agy_lab/comm
+Environment=PATH=%h/.local/node/bin:%h/.pi/agent/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/python3 %h/Documents/projets/snn/agy_lab/comm/relogin.py
+Restart=always
+RestartSec=15
+[Install]
+WantedBy=default.target

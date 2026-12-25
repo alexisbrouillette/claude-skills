@@ -1,0 +1,6 @@
+#!/bin/bash
+# Fresh lead session (new context) that reads HANDOFF.md first. Same terminal name lead-wsl, so chat/web UI keep working.
+export PATH="$HOME/.local/node/bin:$HOME/.pi/agent/bin:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"
+cd "$HOME/Documents/projets/snn"
+P="You are the SNN lead, freshly restarted to save context. Read agy_lab/comm/HANDOFF.md first (only that), follow ~/.pi/agent/AGENTS.md rules, then continue the work from its Next steps. Post a one-line chat note to alexis that you restarted. Do not ask the user to repeat anything."
+exec pi --model claude-sonnet-5-5 --tools "read,bash,edit,write,subagent" "$P"

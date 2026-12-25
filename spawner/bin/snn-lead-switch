@@ -1,0 +1,42 @@
+#!/bin/bash
+# Switch the lead engine/model and restart the lead terminal 'lead-wsl'.
+#   snn-lead-switch pi                        (Claude subscription, resumes the last pi session)
+#   snn-lead-switch agy <model>               (e.g. gemini-4-neon-medium, claude-opus-5-5-medium)
+#   snn-lead-switch opencode [model]          (default opencode-go/deepseek-v4.1-flash, resumes its last session)
+#   snn-lead-switch loop [provider/model] [thinking]   (short stateless sessions, default anthropic/claude-haiku-5-5 low)
+#   snn-lead-switch status                    (current engine + agy/Claude quota)
+# Safe to run FROM the lead itself: it re-launches itself detached (systemd-run), so killing the lead's
+# terminal does not kill the switch. Write comm/PROGRESS.md before switching: the new lead starts from it.
+export PATH="$HOME/.local/node/bin:$HOME/.pi/agent/bin:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"
+export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+CFG="$HOME/.config/snn/lead-engine"; mkdir -p "$(dirname $CFG)"
+CHAT="python3 $HOME/.claude/skills/agent-chat/scripts/chat.py"
+USAGE="$HOME/.config/herdr-app/mods/usage/usage.py"
+case "$1" in
+  status)
+    echo "lead engine: $(cat $CFG 2>/dev/null || echo pi)"
+    for w in agy claude; do python3 $USAGE $w 2>/dev/null | python3 -c "import sys,json;d=json.load(sys.stdin);[print('  $w', r['label'], str(r['used'])+'%', 'resets', r.get('resets_at') or '?') for r in d.get('rows',[])]" 2>/dev/null; done
+    exit 0 ;;
+  pi) NEW="pi" ;;
+  agy) [ -n "$2" ] || { echo "usage: snn-lead-switch agy <model>  (see: agy models)"; exit 1; }; NEW="agy $2" ;;
+  loop) NEW="loop ${2:-anthropic/claude-haiku-5-5} ${3:-low}" ;;
+  opencode) NEW="opencode ${2:-opencode-go/deepseek-v4.1-flash}" ;;
+  *) sed -n 2,10p "$0"; exit 1 ;;
+esac
+if [ -z "$SNN_SWITCH_DETACHED" ]; then
+  # detach so the switch survives the lead's terminal being killed
+  systemd-run --user --collect --quiet --unit "snn-lead-switch-$(date +%s)" --setenv=SNN_SWITCH_DETACHED=1 "$0" "$@" \
+    && echo "switch to '$NEW' started (detached); the lead terminal restarts in a few seconds" \
+    || { echo "systemd-run failed"; exit 1; }
+  exit 0
+fi
+OLD=$(cat $CFG 2>/dev/null || echo pi)
+echo "$NEW" > "$CFG"
+sleep 3   # let the caller finish its turn output
+for t in $(hc ls --json | python3 -c 'import json,sys; [print(t["address"]) for t in json.load(sys.stdin)["terminals"] if t.get("name")=="lead-wsl"]'); do
+  hc kill "$t" >/dev/null 2>&1; hc rm "$t" >/dev/null 2>&1
+done
+sleep 2
+"$HOME/.local/bin/snn-lead-start"
+$CHAT post snn --from harness --to alexis --no-auto-reply --kind status --text "Lead switched: $OLD -> $NEW." >/dev/null 2>&1
+echo "lead engine: $NEW"

@@ -1,0 +1,166 @@
+#!/usr/bin/env python3
+"""Lead guard (timer, every 2 min).
+1) Respawn: if no live 'lead-wsl' terminal exists, start it again (snn-lead-start resumes the last
+   session: agy -c / pi -c / opencode -c) and tell alexis. Without this a finished/dead lead is never restarted,
+   because snn-lead.service is a boot-only oneshot and this guard only used to handle quota errors.
+2) Quota: if the live lead's screen ends in a quota/rate-limit error, switch it to the next engine
+   that still has quota: agy opus -> agy neon -> pi -> opencode. At most one switch per 15 min."""
+import json, os, re, subprocess, time
+H = os.path.expanduser("~")
+
+# autopilot supervisor: if a run is active and its daemon died (crash, WSL restart), restart it
+def _ap_supervise():
+    try:
+        s = json.load(open(f"{H}/.cache/snn-autopilot/state.json"))
+        if s.get("active") and s.get("until", 0) > time.time():
+            try: os.kill(int(s.get("pid") or 0), 0); return False
+            except (OSError, ValueError): pass
+            subprocess.run([f"{H}/.local/bin/snn-autopilot", "resume"], capture_output=True, timeout=60)
+            return True
+    except Exception:
+        pass
+    return False
+_AP_ACTIVE = False
+try:
+    _ap_supervise()
+    _s = json.load(open(f"{H}/.cache/snn-autopilot/state.json")); _AP_ACTIVE = bool(_s.get("active") and _s.get("until", 0) > time.time())
+except Exception:
+    pass
+CFG = f"{H}/.config/snn/lead-engine"; STATE = f"{H}/.cache/snn-lead-guard.last"
+RESPAWN = f"{H}/.cache/snn-lead-guard.respawn"
+USAGE = f"{H}/.config/herdr-app/mods/usage/usage.py"
+CHAT = f"{H}/.claude/skills/agent-chat/scripts/chat.py"
+ERR = re.compile(r"quota reached|quota exceeded|rate.?limit|resource.?exhausted|usage limit|429|limit reached|insufficient balance", re.I)
+ORDER = [("agy claude-opus-5-5-medium", "agy", "Claude"), ("agy gemini-4-neon-medium", "agy", "Gemini"), ("pi", "claude", ""), ("opencode opencode-go/deepseek-v4.1-flash", "opencode", "")]
+
+os.environ["PATH"] = f"{H}/.local/node/bin:{H}/.pi/agent/bin:{H}/.local/bin:/usr/local/bin:/usr/bin:/bin"
+os.environ.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+
+def sh(*a): return subprocess.run(a, capture_output=True, text=True, timeout=60).stdout
+def full(which, prefix):
+    try: rows = json.loads(sh("python3", USAGE, which)).get("rows", [])
+    except Exception: return False
+    return any(r["label"].startswith(prefix) and float(r.get("used") or 0) >= 95 for r in rows)
+def terms(*extra):
+    try: return json.loads(sh("hc", "ls", *extra, "--json")).get("terminals", [])
+    except Exception: return None
+
+
+CEIL = int(os.environ.get("SNN_CEIL", "90000")); CEIL_STATE = f"{H}/.cache/snn-lead-ceiling.json"; DRY = os.environ.get("SNN_DRY")
+def lead_ctx(engine):
+    """Context size (tokens) of the live interactive lead, or None."""
+    import glob, sqlite3
+    if engine == "pi":
+        fs = glob.glob(f"{H}/.pi/agent/lead-sessions/*.jsonl")
+        if not fs: return None
+        last = None
+        for l in open(max(fs, key=os.path.getmtime), errors="ignore"):
+            if '"usage"' not in l: continue
+            try: m = json.loads(l).get("message") or {}
+            except Exception: continue
+            u = m.get("usage")
+            if m.get("role") == "assistant" and u: last = u.get("input", 0) + u.get("cacheRead", 0) + u.get("cacheWrite", 0)
+        return last
+    if engine == "opencode":
+        db = sqlite3.connect(f"file:{H}/.local/share/opencode/opencode.db?mode=ro", uri=True, timeout=5)
+        try:
+            for sid, in db.execute("select id from session where directory=? and parent_id is null order by time_updated desc limit 30", (f"{H}/Documents/projets/snn",)):
+                first = db.execute("select data from part where session_id=? order by time_created limit 1", (sid,)).fetchone()
+                if not first or "You are 'lead'" not in first[0]: continue
+                row = db.execute("select json_extract(data,'$.tokens.total') from message where session_id=? and json_extract(data,'$.role')='assistant' and json_extract(data,'$.tokens.total') is not null order by time_created desc limit 1", (sid,)).fetchone()
+                return row[0] if row else None
+        finally: db.close()
+    return None
+
+def ceiling():
+    """Interactive lead (pi/opencode) above CEIL tokens: ask it to save PROGRESS.md, then restart it fresh when idle."""
+    parts = open(CFG).read().split() if os.path.exists(CFG) else ["pi"]
+    eng = parts[0] if parts else "pi"
+    if eng not in ("pi", "opencode"): return
+    try: ctx = lead_ctx(eng)
+    except Exception: return
+    if not ctx or ctx < CEIL: return
+    now = time.time(); prog = f"{H}/Documents/projets/snn/agy_lab/comm/PROGRESS.md"
+    try: st = json.load(open(CEIL_STATE))
+    except Exception: st = {}
+    lead = next((t for t in (terms() or []) if (t.get("name") or "") == "lead-wsl" and t.get("state") == "live"), None)
+    idle = bool(lead) and lead.get("status") != "working"
+    asked = st.get("asked", 0)
+    if not asked or now - asked > 1800:
+        msg = "[harness] your context is %dk (limit %dk). Update comm/PROGRESS.md now (max 60 lines: goal, state, verified/unverified, next steps), then reply ok. You will be restarted fresh right after." % (ctx // 1000, CEIL // 1000)
+        if DRY: print("DRY ask:", msg); return
+        sh("hc", "send", "lead-wsl", msg); json.dump({"asked": now}, open(CEIL_STATE, "w")); return
+    if idle and (os.path.getmtime(prog) > asked or now - asked > 600):
+        if DRY: print("DRY restart fresh:", parts); return
+        os.remove(CEIL_STATE)
+        subprocess.run(["python3", CHAT, "post", "snn", "--from", "harness", "--to", "alexis", "--no-auto-reply", "--kind", "status", "--text", "Lead context hit %dk (limit %dk): restarting it fresh from PROGRESS.md." % (ctx // 1000, CEIL // 1000)])
+        subprocess.run([f"{H}/.local/bin/snn-lead-switch", *parts])
+
+# --- 1) respawn a dead/finished lead (within the 2-min timer tick) ---
+allt = terms("--all")
+if allt is not None:
+    live = any((t.get("name") or "") == "lead-wsl" and t.get("state") == "live" for t in allt)
+    if not live and not (os.path.exists(RESPAWN) and time.time() - os.path.getmtime(RESPAWN) < 60):
+        for t in allt:  # clear finished lead-wsl terminals that still hold the name
+            if (t.get("name") or "") == "lead-wsl":
+                sh("hc", "kill", t["address"]); sh("hc", "rm", t["address"])
+        open(RESPAWN, "w").write(time.strftime("%F %T"))
+        subprocess.run([f"{H}/.local/bin/snn-lead-start"])
+        subprocess.run(["python3", CHAT, "post", "snn", "--from", "harness", "--to", "alexis",
+                        "--no-auto-reply", "--kind", "status",
+                        "--text", "Lead was down; respawned lead-wsl (resuming last session)."])
+        raise SystemExit(0)
+
+# --- 2) quota switch (only runs when the lead is live) ---
+screen = [l for l in sh("hc", "read", "lead-wsl").splitlines() if l.strip()]
+# drop the input box + footer (everything from the second-to-last ──── rule), then look at the last agent output
+seps = [i for i, l in enumerate(screen) if l.lstrip().startswith("────")]
+body = screen[:seps[-2]] if len(seps) >= 2 else screen
+tail = "\n".join(body[-3:])
+_cur = open(CFG).read().strip() if os.path.exists(CFG) else "pi"
+if _cur.startswith("loop"):
+    try: _lr = json.load(open(f"{H}/.cache/snn-lead-loop/last_run.json"))
+    except Exception: _lr = {}
+    tail = _lr.get("tail", "") if (_lr.get("rc") not in (0, None) and time.time() - _lr.get("ts", 0) < 600) else ""
+AUTH = re.compile(r"OAuth refresh failed|invalid_grant|Refresh token expired|authentication.?(failed|error)|401 Unauthorized|not logged in", re.I)
+if _cur.startswith("loop") and AUTH.search(tail) and "opencode-go" not in _cur:
+    # 1223: pi's Anthropic login expired and every lead wake failed for hours without any quota text. Fall back to a login-free engine.
+    if not (os.path.exists(STATE) and time.time() - os.path.getmtime(STATE) < 900):
+        open(STATE, "w").write(f"{_cur} -> loop opencode-go (auth)\n")
+        subprocess.run([f"{H}/.local/bin/snn-lead-switch", "loop", "opencode-go/deepseek-v4.1-flash", "low"])
+        subprocess.run(["python3", CHAT, "post", "snn", "--from", "harness", "--to", "alexis", "--no-auto-reply", "--kind", "alert", "--text",
+                        f"Lead could not log in ({_cur}: login expired). Switched it to opencode-go/deepseek-v4.1-flash. Re-login pi (anthropic) to go back."])
+    raise SystemExit(0)
+if not ERR.search(tail):
+    ceiling()
+    raise SystemExit(0)
+if os.path.exists(STATE) and time.time() - os.path.getmtime(STATE) < 900: raise SystemExit(0)
+cur = open(CFG).read().strip() if os.path.exists(CFG) else "pi"
+for eng, which, prefix in ORDER:
+    if eng != cur and not full(which, prefix): break
+else: raise SystemExit("no engine with quota left")
+open(STATE, "w").write(f"{cur} -> {eng}\n")
+subprocess.run([f"{H}/.local/bin/snn-lead-switch", *eng.split()])
+subprocess.run(["python3", CHAT, "post", "snn", "--from", "harness", "--to", "alexis",
+                "--no-auto-reply", "--kind", "alert", "--text", f"Lead was stuck on a quota error ({cur}); switched it to {eng}."])
+raise SystemExit(0)
+
+# --- 3) unresponsive failsafe: if non-agy lead ignores alexis >4 min, restore agy ---
+cur = open(CFG).read().strip() if os.path.exists(CFG) else "pi"
+if not cur.startswith("agy ") and not (os.path.exists(STATE) and time.time() - os.path.getmtime(STATE) < 900):
+    msg_file = f"{H}/.cache/agent-chat/snn/messages.jsonl"
+    if os.path.exists(msg_file):
+        last_alexis, last_lead = 0.0, 0.0
+        for line in open(msg_file, errors="ignore"):
+            try: m = json.loads(line)
+            except Exception: continue
+            ts = float(m.get("ts") or 0)
+            if m.get("from") == "alexis" and m.get("to") in ("lead", "all"): last_alexis = max(last_alexis, ts)
+            elif m.get("from") == "lead": last_lead = max(last_lead, ts)
+        if last_alexis > last_lead and (time.time() - last_alexis) > 240:
+            fallback = "loop opencode-go/deepseek-v4.1-flash low" if _AP_ACTIVE else "agy gemini-4-hydrogen-medium"  # autopilot rule: no agy
+            open(STATE, "w").write(f"{cur} -> {fallback} (unresponsive)\n")
+            subprocess.run([f"{H}/.local/bin/snn-lead-switch", *fallback.split()])
+            subprocess.run(["python3", CHAT, "post", "snn", "--from", "harness", "--to", "alexis",
+                            "--no-auto-reply", "--kind", "alert",
+                            "--text", f"Failsafe: lead ({cur}) unresponsive >4 min; switched back to {fallback}."])

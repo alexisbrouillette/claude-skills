@@ -1,0 +1,10 @@
+[Unit]
+Description=Push #snn chat messages addressed to the lead into the lead terminal (no LLM)
+[Service]
+Environment=LEAD_TERM=lead-wsl
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/python3 %h/Documents/projets/snn/agy_lab/comm/chat_notify.py
+Restart=always
+RestartSec=10
+[Install]
+WantedBy=default.target

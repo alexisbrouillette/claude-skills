@@ -1,0 +1,14 @@
+[Unit]
+Description=SNN no-LLM watchdog (stalls, bloat, harness compliance)
+After=default.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/Documents/projets/snn/agy_lab/comm
+Environment=PATH=%h/.local/node/bin:%h/.pi/agent/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/python3 %h/Documents/projets/snn/agy_lab/comm/watchdog.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,19 @@
+#!/bin/bash
+# Called every few minutes by the Windows "WSL watchdog" task. Repairs what it can inside Ubuntu.
+# Prints OK or what it fixed. Arg "restarted" = Windows just had to restart the frozen VM: tell alexis.
+export XDG_RUNTIME_DIR=/run/user/$(id -u) PATH="$HOME/.local/bin:$HOME/.local/node/bin:/usr/local/bin:/usr/bin:/bin"
+CHAT=~/.claude/skills/agent-chat/scripts/chat.py
+fixed=""
+for s in snn-web-new snn-chat-notify snn-lead snn-resource-watch; do
+  systemctl --user is-active --quiet $s || { systemctl --user restart $s; fixed="$fixed $s"; }
+done
+code=$(curl -s -o /dev/null -m 10 -w '%{http_code}' http://100.97.94.102:8788/ 2>/dev/null)
+if [ "$code" != "401" ] && [ "$code" != "200" ]; then
+  if ! tailscale status >/dev/null 2>&1; then sudo -n systemctl restart tailscaled 2>/dev/null; fixed="$fixed tailscale"; sleep 8; fi
+  systemctl --user restart snn-web-new; fixed="$fixed web(http=$code)"
+fi
+if [ "$1" = "restarted" ]; then
+  sleep 20
+  python3 $CHAT post snn --from watchdog --to alexis --kind alert --no-auto-reply --text "The server froze ($2) and the Windows watchdog restarted it at $(date +%H:%M). Services, web page and lead are back; agent jobs that were running were lost. Teams are respawned by snn-boot." >/dev/null 2>&1
+fi
+[ -n "$fixed" ] && echo "FIXED:$fixed" || echo OK

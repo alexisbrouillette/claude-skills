@@ -1,0 +1,8 @@
+[Unit]
+Description=Restart snn teams after reboot (no LLM)
+After=default.target
+[Service]
+Type=oneshot
+ExecStart=%h/Documents/projets/snn/agy_lab/comm/teams/boot.sh
+[Install]
+WantedBy=default.target

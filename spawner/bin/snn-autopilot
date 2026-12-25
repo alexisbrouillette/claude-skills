@@ -1,0 +1,714 @@
+#!/usr/bin/env python3
+"""snn-autopilot: keep the lead working on its plan without asking, for a set time.
+
+  snn-autopilot start [--hours H | --minutes M | --until HH:MM] [--quota 90] [--burn N] [--plan FILE]
+                      [--watch anthropic,opencode-go] [--idle 90] [--every 240] [--stall 3] [--note "rules"] [--children P/M[:think]]
+  snn-autopilot status | stop | resume
+  snn-autopilot done "summary"   (the LEAD runs this when the plan is finished; refused while plan items are still open)
+  snn-autopilot abort "reason"   (the LEAD runs this only for a major problem)
+
+Ends ONLY when: time is up | plan finished (checklist all ticked/BLOCKED, or accepted `done`) | a watched provider's quota window
+>= --quota % (or +--burn points) | lead `abort` | system emergency (disk < 2 GB or memory < 300 MB for 45 s) | `stop`.
+A stall never ends the run: after --stall idle nudges with no visible progress the nudge escalates (diagnose, respawn, next step).
+Plan checklist: --plan FILE, else docs/AUTOPILOT_PLAN.md if the lead wrote/edited it after the run started. `- [ ]` open, `- [x]` done,
+an open line containing BLOCKED counts as closed (needs Alexis). State dir ~/.cache/snn-autopilot (env SNN_AP_RUN overrides, for tests).
+"""
+import os, sys, re, json, time, signal, subprocess, argparse, shutil, hashlib, datetime as dt
+
+H = os.path.expanduser("~")
+RUN = os.environ.get("SNN_AP_RUN", f"{H}/.cache/snn-autopilot")
+STATE = f"{RUN}/state.json"
+LOG = f"{RUN}/autopilot.log"
+COMM = os.environ.get("SNN_AP_COMM", f"{H}/Documents/projets/snn/agy_lab/comm")
+CHAT = f"{H}/.claude/skills/agent-chat/scripts/chat.py"
+LOOP = os.environ.get("SNN_AP_LOOP", f"{H}/.cache/snn-lead-loop")
+ENGINE = f"{H}/.config/snn/lead-engine"
+QLOG = f"{COMM}/quota_log.jsonl"
+AUTO_PLAN = f"{COMM}/docs/AUTOPILOT_PLAN.md"
+CHATLOG = f"{H}/.cache/agent-chat/snn/chat.jsonl"
+TICK = float(os.environ.get("SNN_AP_TICK", "15"))
+SNAP_EVERY = float(os.environ.get("SNN_AP_SNAP", "60"))
+PATH = f"{H}/.local/node/bin:{H}/.pi/agent/bin:{H}/.local/bin:/usr/local/bin:/usr/bin:/bin"
+REQS = ("stop", "done", "abort")
+
+
+def log(*a):
+    os.makedirs(RUN, exist_ok=True)
+    with open(LOG, "a") as f:
+        f.write(time.strftime("%F %T ") + " ".join(str(x) for x in a) + "\n")
+
+
+def post(to, text, kind="msg", frm="autopilot"):
+    """Post to the snn chat. Returns True on success."""
+    if os.environ.get("SNN_AP_DRY"):
+        log("DRY post ->", to, text[:200]); return True
+    try:
+        r = subprocess.run(["python3", CHAT, "post", "snn", "--from", frm, "--to", to, "--no-auto-reply", "--kind", kind, "--text", text],
+                           capture_output=True, text=True, timeout=30, env={**os.environ, "PATH": PATH})
+        if r.returncode != 0:
+            log("post failed rc", r.returncode, (r.stderr or r.stdout)[:200]); return False
+        return True
+    except Exception as e:
+        log("post failed", repr(e)); return False
+
+
+def load():
+    try:
+        return json.load(open(STATE))
+    except Exception:
+        return None
+
+
+def save(s):
+    os.makedirs(RUN, exist_ok=True)
+    tmp = f"{STATE}.tmp{os.getpid()}"
+    json.dump(s, open(tmp, "w"), indent=1)
+    os.replace(tmp, STATE)
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0); return True
+    except (OSError, TypeError):
+        return False
+
+
+def req_path(name):
+    return f"{RUN}/req.{name}"
+
+
+def req_set(name, text):
+    os.makedirs(RUN, exist_ok=True)
+    open(req_path(name), "w").write(text or name)
+
+
+def req_get(name):
+    try:
+        return open(req_path(name)).read()
+    except OSError:
+        return None
+
+
+def req_clear(name=None):
+    for n in ([name] if name else REQS):
+        try: os.remove(req_path(n))
+        except OSError: pass
+
+
+def quota_pcts():
+    """{provider: highest used %} from the newest quota_log snapshot; {} if stale (>30 min) or missing."""
+    try:
+        last = json.loads(open(QLOG, errors="replace").read().splitlines()[-1])
+        if time.time() - time.mktime(time.strptime(last["t"], "%Y-%m-%dT%H:%M:%S")) > 1800:
+            return {}
+    except Exception:
+        return {}
+    out = {}
+    for k, v in (last.get("rows") or {}).items():
+        if not isinstance(v, dict) or v.get("used") is None:
+            continue
+        prov = {"agy": "antigravity", "claude": "anthropic", "opencode-go": "opencode-go"}.get(k.split()[0])
+        if prov:
+            out[prov] = max(out.get(prov, 0.0), float(v["used"]))
+    return out
+
+
+def engine_provider():
+    try:
+        p = open(ENGINE).read().split()
+        return p[1].split("/")[0] if len(p) > 1 else "anthropic"
+    except Exception:
+        return "anthropic"
+
+
+def loop_running():
+    if "SNN_AP_LOOP" in os.environ:
+        return True
+    try:
+        return subprocess.run(["pgrep", "-f", r"python3? .*snn-lead-loop$"], capture_output=True, timeout=10).returncode == 0
+    except Exception:
+        return True
+
+
+def lead_idle_s(now=None):
+    """Seconds since the lead loop finished its last wake. None = it is busy (a wake is running) or the loop is down.
+    A 'working' state older than 20 min (wake timeout is 15 min) is stale and counts as idle."""
+    now = now or time.time()
+    try:
+        if not loop_running():
+            return None
+        st = f"{LOOP}/state"
+        if open(st).read().strip() == "working" and now - os.path.getmtime(st) < 1200:
+            return None
+        try:
+            return now - json.load(open(f"{LOOP}/last_run.json"))["ts"]
+        except Exception:
+            return 10 ** 6
+    except Exception:
+        return 10 ** 6
+
+
+def effective_plan(s):
+    """The checklist file for this run, or None."""
+    if s.get("plan") and os.path.isfile(s["plan"]):
+        return s["plan"]
+    try:
+        if os.path.isfile(AUTO_PLAN) and os.path.getmtime(AUTO_PLAN) >= s["started"] - 1:
+            return AUTO_PLAN
+    except OSError:
+        pass
+    return None
+
+
+def plan_items(path):
+    """(open_items, total_items). Open = '- [ ]' lines not marked BLOCKED."""
+    if not path:
+        return [], 0
+    op, tot = [], 0
+    try:
+        for l in open(path, errors="ignore"):
+            m = re.match(r"\s*[-*]\s*\[( |x|X)\]\s*(.*)", l)
+            if not m:
+                continue
+            tot += 1
+            if m.group(1) == " " and "BLOCKED" not in l.upper():
+                op.append(m.group(2).strip())
+    except OSError:
+        return [], 0
+    return op, tot
+
+
+def progress_sig(plan_path=None):
+    """What changes when the lead/children make progress. Replies to watchdog pings do NOT count."""
+    sig = []
+    for f in (f"{COMM}/PROGRESS.md", plan_path or AUTO_PLAN):
+        try: sig.append(int(os.path.getmtime(f)))
+        except OSError: sig.append(0)
+    try:
+        sig.append(subprocess.run(["git", "-C", COMM, "rev-parse", "HEAD"], capture_output=True, text=True, timeout=10).stdout.strip())
+    except Exception:
+        sig.append("")
+    try:
+        mt, n = 0, 0
+        for fn in os.listdir(f"{COMM}/tasks"):
+            if fn.endswith(".out"):
+                n += 1; mt = max(mt, int(os.path.getmtime(f"{COMM}/tasks/{fn}")))
+        sig += [n, mt]
+    except OSError:
+        sig += [0, 0]
+    try:
+        n = 0
+        for l in open(CHATLOG, errors="ignore").read().splitlines()[-400:]:
+            try: m = json.loads(l, strict=False)
+            except Exception: continue
+            if m.get("kind") == "result":
+                n += 1
+        sig.append(n)
+    except Exception:
+        sig.append(0)
+    return sig
+
+
+def nudge_text(s, left_min, items):
+    nxt = f" Open plan items ({len(items)}), next: {items[0][:200]}" if items else ""
+    note = f" ALEXIS'S RULES: {s['note']}" if s.get("note") else ""
+    if s.get("children"):
+        note += (f" CHILDREN MODEL (Alexis approved): spawn every child with "
+                 f"`python3 {COMM}/spawn_auto.py snn <name> --model {s['children']} --allow-paid --task-file <brief>` (brief from comm/BRIEF_TEMPLATE.md).")
+    return (f"AUTOPILOT ACTIVE, {left_min} min left (ends {time.strftime('%H:%M', time.localtime(s['until']))}). Alexis is away and will NOT answer. "
+            f"Do NOT ask permission, do NOT wait for him or for any ok. Follow your plan (docs/AUTOPILOT_PLAN.md checklist, PROGRESS.md next steps){nxt}. "
+            f"Decide small questions yourself and record each as 'Ruling: <what> - <why>' in PROGRESS.md. "
+            f"If a step needs Alexis (Duo/login, signing, money), mark it BLOCKED in the checklist and move to the next independent step. "
+            f"Delegate work to children (max 4), start the next step now, post a one-line status to alexis, and wake yourself with snn-lead-wake if you wait on a job. "
+            f"`snn-autopilot done` is refused while checklist items are still open; run it only when every item is ticked or BLOCKED.{note}")
+
+
+STALL_TEXT = ("AUTOPILOT STALL: {n} nudges in a row and NOTHING changed (no PROGRESS.md/plan edit, commit, child report). Do not repeat what you did. "
+              "Diagnose first: `hc ls` and ps for dead or hung children/processes, last_run.json, watchdog alerts, newest child reports. "
+              "Respawn dead children (new name), kill hung ones you started, retry the failed step a different way, or take the next independent step. "
+              "If everything is truly blocked on Alexis, do useful unblocked work (tests, docs, cleanup, prep) and mark BLOCKED items. "
+              "Only for a major problem (data loss, disk/memory emergency) run: snn-autopilot abort \"<reason>\". Otherwise keep going. ")
+
+
+# ---------------------------------------------------------------- session log (events + snapshots) and report
+def sess_dir(s):
+    d = f"{RUN}/sessions/{time.strftime('%Y%m%d-%H%M%S', time.localtime(s['started']))}"
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def ev(s, kind, **kw):
+    """Append one structured event to the session's events.jsonl (never raises)."""
+    try:
+        with open(f"{sess_dir(s)}/events.jsonl", "a") as f:
+            f.write(json.dumps({"t": round(time.time(), 1), "kind": kind, **kw}) + "\n")
+    except Exception:
+        pass
+
+
+def running_children():
+    """[(name, age_s)] of pi child agents (spawned with --name), from ps."""
+    out = []
+    try:
+        for l in subprocess.run(["ps", "-eo", "pid,etimes,args"], capture_output=True, text=True, timeout=10).stdout.splitlines()[1:]:
+            m = re.match(r"\s*(\d+)\s+(\d+)\s+(.*)", l)
+            if m and re.search(r"(^|/)pi --provider", m.group(3)):
+                n = re.search(r"--name (\S+)", m.group(3))
+                if n:
+                    out.append((n.group(1), int(m.group(2))))
+    except Exception:
+        pass
+    return out
+
+
+def snapshot(s, st, now):
+    plan = effective_plan(s)
+    items, total = plan_items(plan)
+    try:
+        mem = int([l for l in open("/proc/meminfo") if l.startswith("MemAvailable")][0].split()[1]) / 1024
+        stv = os.statvfs(H); free = stv.f_bavail * stv.f_frsize / 2 ** 30
+    except Exception:
+        mem, free = -1, -1
+    lead_state = "?"
+    try: lead_state = open(f"{LOOP}/state").read().strip()
+    except OSError: pass
+    ev(s, "snap", lead_idle=(None if lead_idle_s(now) is None else int(lead_idle_s(now))), lead_state=lead_state, loop_up=loop_running(),
+       children=running_children(), quota=quota_pcts(), open=len(items), total=total, flat=st.get("flat"), mem_mb=int(mem), disk_gb=round(free, 1),
+       sig=hashlib.md5(json.dumps(progress_sig(plan)).encode()).hexdigest()[:8])
+
+
+def _iso(x):
+    try: return time.mktime(time.strptime(x[:19], "%Y-%m-%dT%H:%M:%S"))
+    except Exception: return 0
+
+
+def archive(s):
+    """Copy everything relevant to this run into its session dir (chat slice, lead wakes, token_cap log, spawns, commits, plan, progress)."""
+    d, t0 = sess_dir(s), s["started"]
+    t1 = s.get("ended") or time.time()
+    def jl(path):
+        try:
+            for l in open(path, errors="ignore"):
+                try: yield json.loads(l, strict=False)
+                except Exception: continue
+        except OSError:
+            return
+    with open(f"{d}/chat.jsonl", "w") as f:
+        for m in jl(CHATLOG):
+            if t0 - 60 <= float(m.get("ts") or 0) <= t1 + 60: f.write(json.dumps(m) + "\n")
+    with open(f"{d}/lead_wakes.jsonl", "w") as f:
+        for m in jl(f"{LOOP}/runs.log"):
+            if m.get("ts", 0) >= t0 - 300: f.write(json.dumps(m) + "\n")
+    with open(f"{d}/token_cap.jsonl", "w") as f:
+        for m in jl(f"{COMM}/token_cap.log"):
+            if _iso(str(m.get("ts", ""))) >= t0 - 60: f.write(json.dumps(m) + "\n")
+    with open(f"{d}/spawns.jsonl", "w") as f:
+        for m in jl(f"{COMM}/spawn_registry.jsonl"):
+            if _iso(str(m.get("ts", ""))) >= t0 - 60: f.write(json.dumps(m) + "\n")
+    try:
+        g = subprocess.run(["git", "-C", COMM, "log", "--all", "--since", time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(t0)), "--format=%h|%ad|%an|%s", "--date=iso"],
+                           capture_output=True, text=True, timeout=20).stdout
+        open(f"{d}/commits.txt", "w").write(g)
+    except Exception:
+        pass
+    for src, name in ((f"{COMM}/PROGRESS.md", "PROGRESS.md"), (effective_plan(s) or "", "plan.md"), (LOG, "autopilot.log"), (STATE, "state.json")):
+        try: shutil.copy(src, f"{d}/{name}")
+        except Exception: pass
+    return d
+
+
+def report(s, write=True):
+    """Markdown analysis of one run: metrics, timeline, findings. Archives first so it works on a live run."""
+    import statistics
+    d = archive(s)
+    t0, t1 = s["started"], s.get("ended") or time.time()
+    def rd(name):
+        try: return [json.loads(l) for l in open(f"{d}/{name}", errors="ignore") if l.strip()]
+        except OSError: return []
+    chat, wakes, tcap, spawns = rd("chat.jsonl"), rd("lead_wakes.jsonl"), rd("token_cap.jsonl"), rd("spawns.jsonl")
+    events = rd("events.jsonl"); snaps = [e for e in events if e["kind"] == "snap"]
+    commits = [l.split("|", 3) for l in open(f"{d}/commits.txt").read().splitlines()] if os.path.exists(f"{d}/commits.txt") else []
+    mm = lambda x: f"{x / 60:.0f} min"
+    hhmm = lambda x: time.strftime("%H:%M:%S", time.localtime(x))
+    wk = [(w["ts"] - w["secs"], w["ts"], w["secs"], w.get("why", "")) for w in wakes if w["ts"] >= t0]
+    nudges = [m for m in chat if m.get("from") == "autopilot" and m.get("to") == "lead" and float(m["ts"]) >= t0 - 5]
+    lead_posts = [m for m in chat if m.get("from") == "lead" and m.get("to") == "alexis" and m.get("kind") != "status" and float(m["ts"]) >= t0]
+    alerts = [m for m in chat if m.get("from") in ("watchdog", "token_cap") and m.get("to") == "lead"]
+    L = [f"# Autopilot session report ({time.strftime('%F %H:%M', time.localtime(t0))} -> {time.strftime('%H:%M', time.localtime(t1))}, {mm(t1 - t0)})",
+         f"End reason: {s.get('reason', 'still running')}. Rules note given: {'yes' if s.get('note') else 'no'}. Children model forced: {s.get('children') or 'no (spawner default)'}.", ""]
+    # ---- metrics
+    L.append("## Metrics")
+    L.append(f"- Nudges sent: {len(nudges)}; lead wakes: {len(wk)} (median {statistics.median([w[2] for w in wk]):.0f} s, total {mm(sum(w[2] for w in wk))})" if wk else f"- Nudges sent: {len(nudges)}; lead wakes: 0")
+    lat, noop = [], 0
+    for n in nudges:
+        nts = float(n["ts"]); nxt = [w for w in wk if w[0] >= nts - 2]
+        if nxt: lat.append(nxt[0][0] - nts)
+    if lat:
+        L.append(f"- Nudge -> lead wake start latency: median {statistics.median(lat):.0f} s, max {max(lat):.0f} s")
+    work_marks = sorted([float(m["ts"]) for m in lead_posts] + [_iso(c[1].replace(' ', 'T')[:19]) for c in commits if len(c) > 1] + [_iso(str(sp.get("ts", ""))) for sp in spawns])
+    for (a, b, secs, why) in wk:
+        if secs <= 10 and not any(a - 5 <= x <= b + 120 for x in work_marks):
+            noop += 1
+    if wk:
+        L.append(f"- No-op wakes (<=10 s and no post, spawn or commit within 2 min): {noop}/{len(wk)} ({100 * noop // len(wk)}%)")
+    L.append(f"- Lead posts to Alexis: {len(lead_posts)}; commits in window: {len(commits)}; children spawned: {len(spawns)}")
+    models = {}
+    for sp in spawns: models[sp.get("model", "?")] = models.get(sp.get("model", "?"), 0) + 1
+    L.append(f"- Child models: {models or 'none'}")
+    if snaps:
+        idle_nochild = [x for x in snaps if not x.get("children") and (x.get("lead_idle") or 0) >= 90]
+        dur = len(snaps) * 60
+        L.append(f"- Snapshots: {len(snaps)} (1/min). Nothing running (no children, lead idle >= 90 s): {len(idle_nochild)} min = {100 * len(idle_nochild) // max(1, len(snaps))}% of the time")
+        op = [x["open"] for x in snaps if x.get("total")]
+        if op: L.append(f"- Plan checklist open items: {op[0]} at first snapshot -> {op[-1]} now (of {snaps[-1].get('total')})")
+        mems = [x["mem_mb"] for x in snaps if x.get("mem_mb", -1) > 0]
+        if mems: L.append(f"- Memory available min {min(mems)} MB; disk free min {min(x['disk_gb'] for x in snaps if x.get('disk_gb', -1) >= 0)} GB")
+        q0, q1 = snaps[0].get("quota") or {}, snaps[-1].get("quota") or {}
+        L.append(f"- Quota (%): {q0} -> {q1}")
+    else:
+        L.append("- No snapshots (run started before session logging was added); idle/child metrics unavailable for that part")
+    L.append(f"- Alerts to the lead: {len(alerts)} (" + ", ".join(f"{k}:{sum(1 for a in alerts if a.get('from') == k)}" for k in ('watchdog', 'token_cap')) + ")")
+    # ---- findings
+    F = []
+    if wk and noop * 2 >= len(wk):
+        F.append(f"Half or more of the lead wakes did nothing ({noop}/{len(wk)}). Nudges that arrive while a child is working just burn a wake: skip the nudge while >=1 child is running and was active recently.")
+    if lat and statistics.median(lat) > 150:
+        F.append(f"Slow reaction: nudge -> wake start takes a median of {statistics.median(lat):.0f} s (loop batches events ~90 s). Consider sending autopilot nudges with the urgent prefix.")
+    died = [a for a in alerts if a.get("from") == "token_cap" and str(a.get("text", "")).startswith("DIED")]
+    for a in died:
+        nm = re.search(r"DIED (\S+):", a["text"]); nm = nm.group(1) if nm else None
+        alive = [x for x in snaps if x["t"] >= float(a["ts"]) and nm and any(c[0] == nm for c in (x.get("children") or []))]
+        if alive:
+            F.append(f"FALSE ALARM: token_cap said '{nm}' DIED at {hhmm(float(a['ts']))} but it was still running in {len(alive)} later snapshots. Fix the DIED detector (child blocked in a long tool call looks dead) or tell the lead to verify with ps before respawning.")
+    stalls = [a for a in alerts if "STALLED" in str(a.get("text", ""))]
+    if stalls:
+        F.append(f"{len(stalls)} watchdog STALLED alerts; check whether the children were really idle or inside long commands (rsync/ssh/sbatch). A long tool call with no output is flagged as a stall.")
+    if snaps and len([x for x in snaps if not x.get("children") and (x.get("lead_idle") or 0) >= 90]) * 3 >= len(snaps):
+        F.append("A third or more of the time nothing was running. The lead should start the next independent plan step in parallel instead of waiting on one child.")
+    if not commits and (t1 - t0) > 3600:
+        F.append("No commit during a >1 h run: results are not being saved, or work stays UNVERIFIED in the working tree.")
+    refused = sum(1 for e in events if e["kind"] == "done_refused")
+    if refused:
+        F.append(f"`done` was refused {refused}x: the lead tries to end early; the checklist gate is working.")
+    L += ["", "## Findings / suggested improvements"] + ([f"- {x}" for x in F] or ["- none detected by the heuristics"])
+    # ---- timeline
+    T = []
+    for n in nudges: T.append((float(n["ts"]), "NUDGE", (n.get("text") or "")[:90].replace("\n", " ")))
+    for (a, b, secs, why) in wk: T.append((a, "wake", f"{secs} s ({why})"))
+    for m in lead_posts: T.append((float(m["ts"]), "lead->alexis", (m.get("text") or "")[:110].replace("\n", " ")))
+    for sp in spawns: T.append((_iso(str(sp.get("ts", ""))), "SPAWN", f"{sp.get('argv', ['?', '?'])[1]} on {sp.get('model')}"))
+    for a in alerts: T.append((float(a["ts"]), "alert:" + a.get("from", "?"), (a.get("text") or "")[:110].replace("\n", " ")))
+    for c in commits:
+        if len(c) > 3: T.append((_iso(c[1].replace(" ", "T")[:19]), "commit", f"{c[0]} {c[3][:80]}"))
+    for e in events:
+        if e["kind"] in ("done_refused", "stall", "end", "tick_error"): T.append((e["t"], e["kind"].upper(), json.dumps({k: v for k, v in e.items() if k not in ('t', 'kind')})[:100]))
+    T.sort()
+    L += ["", "## Timeline"] + [f"- {hhmm(t)}  {k:14} {x}" for (t, k, x) in T if t >= t0 - 5]
+    out = "\n".join(L) + "\n"
+    if write:
+        open(f"{d}/report.md", "w").write(out)
+    return out, d
+
+
+def finish(s, reason):
+    s["active"] = False; s["ended"] = time.time(); s["reason"] = reason
+    save(s); req_clear()
+    ev(s, "end", reason=reason)
+    try: report(s)
+    except Exception as e: log("report failed", repr(e))
+    mins = int((s["ended"] - s["started"]) / 60)
+    log("END", reason)
+    post("alexis", f"Autopilot ended ({reason}) after {mins} min, {s.get('nudges', 0)} nudges. The lead is writing the final summary.", "alert")
+    post("lead", f"AUTOPILOT ENDED: {reason}. Stop starting new work. Finish what is running safely, clean up your tmp files, then post ONE final summary to alexis: done and verified (with evidence), UNVERIFIED, BLOCKED (needs him), and the exact next step. Update PROGRESS.md.")
+
+
+EXT_TEXT = ("AUTOPILOT: your checklist is finished but {left} min of autopilot time are LEFT, so the plan is NOT finished: you wrote a small plan, the project is bigger. "
+            "Do NOT run `done`. Re-read docs/ROADMAP.md, PROGRESS.md next steps and the open results, then ADD new `- [ ]` items to docs/AUTOPILOT_PLAN.md for everything useful that does not need Alexis: "
+            "pilots/calibration on the local RTX 3070 and on Trillium, review of the unsigned preregs by an opus/fable child, tests, cleanup, prep for blocked steps, verification of results marked UNVERIFIED. "
+            "Mark BLOCKED only what truly needs Alexis (Duo login, signing, money) and check that it really is blocked (e.g. is a signature really required before a CPU/GPU pilot?). "
+            "Then start the first new item at once. If after honest review nothing is left, add one line '- [x] roadmap exhausted: <why>' and I will accept the end. (extension {n}/3)")
+
+
+def claim_done(s, st, now, why):
+    """The lead's checklist is complete (or it ran `done`). With plenty of time left that is not the end of the PLAN: ask it to extend
+    the checklist (max 3 rounds, 5 min apart). Returns `why` when the end is accepted, else None."""
+    left = s["until"] - now
+    ext_ok = any("roadmap exhausted" in l.lower() for l in (open(effective_plan(s)).read().splitlines() if effective_plan(s) else []))
+    if left > 900 and st.get("ext", 0) < 3 and not ext_ok:
+        st["ext"] = st.get("ext", 0) + 1
+        st["ext_until"] = now + float(os.environ.get("SNN_AP_EXTGAP", "300"))
+        ev(s, "plan_extension", n=st["ext"], left_min=int(left / 60))
+        log("plan done early -> extension round", st["ext"], "left", int(left / 60), "min")
+        post("lead", EXT_TEXT.format(left=int(left / 60), n=st["ext"]))
+        return None
+    return why
+
+
+def tick(s, st, now):
+    """One daemon iteration. s = state, st = mutable run-local dict. Returns a reason string to finish, else None."""
+    if req_get("stop") is not None:
+        return "stopped by you"
+    ab = req_get("abort")
+    if ab is not None:
+        return "ABORTED by the lead (major problem): " + ab[:300]
+    dn = req_get("done")
+    plan = effective_plan(s)
+    items, total = plan_items(plan)
+    if dn is not None:
+        req_clear("done")
+        if items and st["done_rejects"] < 3:
+            st["done_rejects"] += 1
+            ev(s, "done_refused", open=len(items))
+            post("lead", f"AUTOPILOT: `done` REFUSED ({len(items)} checklist items still open, {plan}): " + "; ".join(i[:80] for i in items[:6]) +
+                 ". Do them, or mark each BLOCKED if it needs Alexis, then run done again.")
+            log("done refused", len(items))
+        elif plan is None and st["done_rejects"] < 1 and now < s["until"] - 600:
+            st["done_rejects"] += 1
+            post("lead", "AUTOPILOT: `done` REFUSED: there is no checklist (docs/AUTOPILOT_PLAN.md). Write it first (one '- [ ]' per step of the whole plan), do what is open, then run done.")
+            log("done refused, no plan")
+        else:
+            r = claim_done(s, st, now, "plan finished: " + dn[:300])
+            if r: return r
+    if now >= s["until"]:
+        return "time is up"
+    q = quota_pcts()
+    if not q and not st.get("warned_q"):
+        log("WARN no fresh quota data; quota stop is inactive until quota_log refreshes"); st["warned_q"] = True
+    for p in s["watch"]:
+        v = q.get(p)
+        if v is None:
+            continue
+        if v >= s["quota"]:
+            return f"quota max reached: {p} at {v:.0f}% (limit {s['quota']}%)"
+        base = (s.get("q0") or {}).get(p, v)
+        if s.get("burn") and v - base >= s["burn"]:
+            return f"burn budget reached: {p} used {v - base:.0f} points since start (limit {s['burn']})"
+    if plan and total > 0 and not items and now >= st.get("ext_until", 0):
+        r = claim_done(s, st, now, f"plan finished (all {total} checklist items ticked or BLOCKED)")
+        if r: return r
+    idle = lead_idle_s(now)
+    if idle is not None and idle >= s["idle"] and now - st["last_nudge"] >= s["every"]:
+        sig = progress_sig(plan)
+        if st["sig"] is not None:
+            st["flat"] = st["flat"] + 1 if sig == st["sig"] else 0
+        st["sig"], st["last_nudge"] = sig, now
+        text = nudge_text(s, int((s["until"] - now) / 60), items)
+        if st["flat"] >= s["stall"]:
+            text = STALL_TEXT.format(n=st["flat"]) + text
+            log("STALL escalation", st["flat"])
+            ev(s, "stall", flat=st["flat"])
+        ok = post("lead", text)
+        s["nudges"] = s.get("nudges", 0) + 1
+        st["dirty"] = True
+        ev(s, "nudge", n=s["nudges"], idle=int(idle), flat=st["flat"], posted=ok, chars=len(text), open=len(items))
+        log("nudge", s["nudges"], "idle", int(idle), "flat", st["flat"], "posted" if ok else "POST FAILED")
+        if not ok:
+            st["last_nudge"] = now - s["every"] + 30  # retry in 30 s
+    try:
+        fake = os.environ.get("SNN_AP_FAKE")
+        if fake:
+            d = json.loads(fake); free_gb, mem = d["free_gb"], d["mem"]
+        else:
+            stv = os.statvfs(H); free_gb = stv.f_bavail * stv.f_frsize / 2 ** 30
+            mem = int([l for l in open("/proc/meminfo") if l.startswith("MemAvailable")][0].split()[1]) / 1024
+    except Exception:
+        free_gb, mem = 99, 9999
+    st["low"] = st["low"] + 1 if (free_gb < 2.0 or mem < 300) else 0
+    if st["low"] >= 3:
+        return f"EMERGENCY: disk free {free_gb:.1f} GB, memory available {mem:.0f} MB"
+    return None
+
+
+def daemon():
+    s = load()
+    if not s or not s.get("active"):
+        return
+    s["pid"] = os.getpid(); s["q0"] = s.get("q0") or quota_pcts(); save(s)  # the daemon claims the run
+    ev(s, "daemon_start", pid=os.getpid())
+    log("daemon start pid", os.getpid(), json.dumps({k: s[k] for k in ("until", "quota", "burn", "watch", "plan")}))
+    st = {"last_nudge": time.time(), "sig": None, "flat": 0, "low": 0, "done_rejects": 0, "dirty": False}
+    # the starter already sent the first nudge; `last_nudge` starts now. After a resume the lead gets a nudge as soon as it is idle:
+    if s.get("nudges", 0) > 0:
+        st["last_nudge"] = 0
+    while True:
+        try:
+            cur = load()
+            if not cur or not cur.get("active") or cur.get("pid") != os.getpid():
+                log("daemon exit (state changed)"); return
+            s.update({k: cur[k] for k in ("until", "quota", "burn", "watch", "plan", "note", "children", "idle", "every", "stall") if k in cur})
+            reason = tick(s, st, time.time())
+            if time.time() - st.get("last_snap", 0) >= SNAP_EVERY:
+                st["last_snap"] = time.time(); snapshot(s, st, time.time())
+            if reason:
+                return finish(s, reason)
+            if st["dirty"]:
+                cur = load() or s
+                cur["nudges"] = s["nudges"]; save(cur); st["dirty"] = False
+        except Exception as e:
+            import traceback
+            log("TICK ERROR (continuing):", repr(e), traceback.format_exc().replace("\n", " | ")[-400:])
+            try: ev(s, "tick_error", err=repr(e)[:200])
+            except Exception: pass
+        time.sleep(TICK)
+
+
+def parse_until(a):
+    if a.until:
+        h, m = [int(x) for x in a.until.split(":")]
+        t = dt.datetime.now().replace(hour=h, minute=m, second=0, microsecond=0)
+        if t.timestamp() <= time.time(): t += dt.timedelta(days=1)
+        return t.timestamp()
+    return time.time() + (a.hours * 3600 if a.hours else (a.minutes or 120) * 60)
+
+
+def spawn_daemon():
+    os.makedirs(RUN, exist_ok=True)
+    return subprocess.Popen([sys.executable, os.path.abspath(__file__), "_daemon"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                            stderr=open(LOG, "a"), start_new_session=True, env={**os.environ, "PATH": PATH})
+
+
+def wait_claim(expect_not=0, secs=8):
+    for _ in range(int(secs * 10)):
+        s = load()
+        if s and s.get("pid") and s["pid"] != expect_not and alive(s["pid"]):
+            return s["pid"]
+        time.sleep(0.1)
+    return 0
+
+
+def cmd_start(a):
+    s = load()
+    if s and s.get("active") and alive(s.get("pid", 0)):
+        sys.exit(f"autopilot already running (pid {s['pid']}); `snn-autopilot stop` first")
+    watch = [x for x in a.watch.split(",") if x] if a.watch else sorted({engine_provider(), "anthropic"})
+    until = parse_until(a)
+    plan = os.path.abspath(os.path.expanduser(a.plan)) if a.plan else None
+    if plan and not os.path.isfile(plan):
+        sys.exit("plan file not found: " + plan)
+    req_clear()
+    s = {"active": True, "started": time.time(), "until": until, "quota": a.quota, "burn": a.burn, "watch": watch, "plan": plan,
+         "idle": a.idle, "every": a.every, "stall": a.stall, "note": a.note, "children": a.children, "nudges": 0, "pid": 0}
+    save(s)
+    spawn_daemon()
+    pid = wait_claim()
+    if not pid:
+        sys.exit("daemon did not start; see " + LOG)
+    mins = int((until - time.time()) / 60)
+    q = quota_pcts()
+    qs = ", ".join(f"{k} {q[k]:.0f}%" for k in watch if k in q) or "no fresh quota data"
+    post("alexis", f"Autopilot ON for {mins} min (until {time.strftime('%H:%M', time.localtime(until))}). Ends only on: time, plan finished, quota {a.quota}% ({qs} now), a major problem, or stop. It does not stop on a stall. The lead will not ask you anything.", "status")
+    post("lead", nudge_text(s, mins, plan_items(effective_plan(s))[0]))
+    print(f"autopilot started (pid {pid}): {mins} min, watching {watch} (quota stop {a.quota}%), plan={plan or 'docs/AUTOPILOT_PLAN.md (auto)'}")
+
+
+def cmd_status(a):
+    s = load()
+    if not s:
+        print("no autopilot has run"); return
+    on = bool(s.get("active")) and alive(s.get("pid", 0))
+    q = quota_pcts()
+    if on:
+        print("ACTIVE")
+    elif s.get("active"):
+        print("DAEMON DEAD but run still active -> `snn-autopilot resume` (the lead guard also does this)")
+    else:
+        print("ended:", s.get("reason", "?"))
+    print(f"until {time.strftime('%F %H:%M', time.localtime(s['until']))}  ({int((s['until'] - time.time()) / 60)} min left)  nudges {s.get('nudges', 0)}")
+    print("quota now:", {k: f"{q[k]:.0f}%" for k in s["watch"] if k in q} or "no fresh data", " limit", s["quota"], "%")
+    plan = effective_plan(s)
+    items, total = plan_items(plan)
+    print("plan:", plan or "none yet (PROGRESS.md next steps)", f"({len(items)} open of {total})" if plan else "")
+    idle = lead_idle_s()
+    print("lead:", "busy or loop down" if idle is None else f"idle {int(idle)} s")
+    print("log:", LOG)
+
+
+def cmd_stop(a):
+    s = load()
+    if not s or not s.get("active"):
+        print("not active"); return
+    req_set("stop", "stop"); print("stop requested (takes up to %d s)" % TICK)
+
+
+def cmd_done(a):
+    s = load()
+    if not s or not s.get("active"):
+        print("autopilot not active"); return
+    req_set("done", a.summary or "done"); print("ok (it is checked against the plan checklist within %d s; a refusal is posted to you in chat)" % TICK)
+
+
+def _session_state(which):
+    """State of the run to report on: the current/last run, or an archived one (state.json in its session dir)."""
+    if which:
+        for d in sorted(os.listdir(f"{RUN}/sessions")):
+            if d.startswith(which):
+                try: return json.load(open(f"{RUN}/sessions/{d}/state.json"))
+                except Exception: pass
+        sys.exit("no such session: " + which)
+    s = load()
+    if not s:
+        sys.exit("no autopilot run yet")
+    return s
+
+
+def cmd_report(a):
+    out, d = report(_session_state(a.session))
+    print(out)
+    print("saved:", d + "/report.md  (raw data in the same folder: events.jsonl chat.jsonl lead_wakes.jsonl spawns.jsonl commits.txt ...)")
+
+
+def cmd_sessions(a):
+    base = f"{RUN}/sessions"
+    for d in sorted(os.listdir(base)) if os.path.isdir(base) else []:
+        try: s = json.load(open(f"{base}/{d}/state.json"))
+        except Exception: s = {}
+        print(d, "|", s.get("reason", "running or unknown")[:80])
+
+
+def cmd_abort(a):
+    s = load()
+    if not s or not s.get("active"):
+        print("autopilot not active"); return
+    req_set("abort", a.reason or "unspecified"); print("ok")
+
+
+def cmd_resume(a):
+    """Restart the daemon for the active run (same state and end time): after a script update, a crash or a WSL restart."""
+    s = load()
+    if not s or not s.get("active"):
+        print("no active autopilot"); return
+    if s["until"] <= time.time():
+        finish(s, "time is up (found expired at resume)"); return
+    old = s.get("pid", 0)
+    if alive(old):
+        os.kill(old, signal.SIGTERM); time.sleep(1.5)
+    s["pid"] = 0; save(s)
+    spawn_daemon()
+    pid = wait_claim()
+    log("resume ->", pid)
+    print("daemon restarted, pid", pid)
+
+
+ap = argparse.ArgumentParser()
+sub = ap.add_subparsers(dest="c", required=True)
+s = sub.add_parser("start")
+g = s.add_mutually_exclusive_group()
+g.add_argument("--hours", type=float); g.add_argument("--minutes", type=float); g.add_argument("--until")
+s.add_argument("--quota", type=float, default=90.0, help="end when a watched provider window reaches this %% (default 90)")
+s.add_argument("--burn", type=float, default=0.0, help="also end when usage rose by this many points since start")
+s.add_argument("--plan"); s.add_argument("--watch"); s.add_argument("--note")
+s.add_argument("--children", help="force this model for spawned children, e.g. anthropic/claude-haiku-5-5:low")
+s.add_argument("--idle", type=int, default=90, help="lead must be idle this many s before a nudge")
+s.add_argument("--every", type=int, default=240, help="min seconds between nudges")
+s.add_argument("--stall", type=int, default=3, help="after this many no-progress nudges the nudge escalates (never ends the run)")
+s.set_defaults(f=cmd_start)
+sub.add_parser("status").set_defaults(f=cmd_status)
+sub.add_parser("stop").set_defaults(f=cmd_stop)
+s = sub.add_parser("done"); s.add_argument("summary", nargs="?"); s.set_defaults(f=cmd_done)
+s = sub.add_parser("abort"); s.add_argument("reason", nargs="?"); s.set_defaults(f=cmd_abort)
+sub.add_parser("resume").set_defaults(f=cmd_resume)
+s = sub.add_parser("report"); s.add_argument("session", nargs="?", help="session id prefix (see `sessions`); default = current/last"); s.set_defaults(f=cmd_report)
+sub.add_parser("sessions").set_defaults(f=cmd_sessions)
+sub.add_parser("_daemon").set_defaults(f=lambda a: daemon())
+a = ap.parse_args()
+a.f(a)

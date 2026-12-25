@@ -1,0 +1,5 @@
+[Unit]
+Description=Switch the SNN lead to another model when it is stuck on a quota error
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/snn-lead-guard

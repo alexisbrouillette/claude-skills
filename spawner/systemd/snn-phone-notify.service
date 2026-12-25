@@ -1,0 +1,12 @@
+[Unit]
+Description=SNN Lead to Alexis Phone Push Notifications (ntfy.sh)
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /home/alexis/Documents/projets/snn/agy_lab/comm/notify_phone.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

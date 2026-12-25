@@ -1,0 +1,14 @@
+[Unit]
+Description=SNN mission control web page (Tailscale only)
+After=network-online.target
+[Service]
+Environment=SNN_LEAD_TERMINAL=lead-wsl
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+# wait (max 2 min) for the Tailscale IP, else the bind fails at boot
+ExecStartPre=%h/.local/bin/snn-wait-tailscale-ip
+TimeoutStartSec=150
+ExecStart=/usr/bin/python3 %h/Documents/projets/snn/agy_lab/comm/web/snn_web_new.py
+Restart=always
+RestartSec=3
+[Install]
+WantedBy=default.target

@@ -1,0 +1,9 @@
+[Unit]
+Description=SNN cluster truth (STATE.md/truth.json every 60 s)
+[Service]
+WorkingDirectory=%h/Documents/projets/snn/agy_lab/comm
+ExecStart=/usr/bin/python3 %h/Documents/projets/snn/agy_lab/comm/truth.py
+Restart=always
+RestartSec=10
+[Install]
+WantedBy=default.target

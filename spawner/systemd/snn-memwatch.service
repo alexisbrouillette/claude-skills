@@ -1,0 +1,8 @@
+[Unit]
+Description=SNN memory watchdog (no LLM)
+[Service]
+ExecStart=/usr/bin/python3 /home/alexis/Documents/projets/snn/agy_lab/comm/mem_watch.py
+Restart=always
+RestartSec=5
+[Install]
+WantedBy=default.target

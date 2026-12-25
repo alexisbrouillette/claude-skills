@@ -1,0 +1,5 @@
+# Agents never killed by token_cap.py. Lead decides.
+# s7w: OpenCode Step 7 worker (exempt until lead decides)
+s7w
+# s7_cpu: Step 7 python job
+s7_cpu

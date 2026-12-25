@@ -1,0 +1,14 @@
+#!/bin/bash
+# SNN lead on opencode. Model from ~/.config/snn/lead-engine (line: "opencode <model>"). Started by snn-lead-start in terminal lead-wsl.
+export PATH="$HOME/.local/node/bin:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"
+cd "$HOME/Documents/projets/snn"
+MODEL=$(awk '$1=="opencode"{print $2}' "$HOME/.config/snn/lead-engine" 2>/dev/null); MODEL=${MODEL:-opencode-go/deepseek-v4.1-flash}
+C=$HOME/Documents/projets/snn/agy_lab/comm
+CHAT="python3 $HOME/.claude/skills/agent-chat/scripts/chat.py"
+PROMPT="You are 'lead' of SNN on opencode ($MODEL). Rules are in ~/.config/opencode/AGENTS.md.
+Read ONLY $C/PROGRESS.md and unread chat ($CHAT read snn --for lead --unread). Do not read STATE.md, HANDOFF.md, or SKILL.md speculatively.
+Terminal: ZERO self-talk/recaps (end every turn with 'ok.' only).
+Web chat: reply fluently to alexis via $CHAT post snn --from lead --to alexis --text '...' before any long wait.
+Spawn ONLY via $C/spawn_auto.py (max 4 children). Never sleep-poll.
+First action: post 1 line to alexis that lead is back on $MODEL, then continue PROGRESS.md Next steps."
+exec opencode -m "$MODEL" --auto --prompt "$PROMPT"
