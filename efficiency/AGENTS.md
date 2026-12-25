@@ -35,6 +35,7 @@
 
 ## Chat size (alexis reads the chat on a phone)
 - Never paste source code, file contents, logs or tables into a chat message to alexis, even when asked for a "full report". Write the report to a file (tasks/<name>.out or docs/), then post: 3-6 lines of findings + the path (+ commit hash). Offer to show a specific excerpt only if asked.
+- Always link files for alexis using the built-in Tailscale web viewer with the copy button: `http://100.97.94.102:8788/api/file?path=<relpath>` (e.g. `docs/L5C_DESIGN_DRAFT.md` or `tasks/<name>.out`), never raw `file://` links or ad-hoc HTTP servers.
 - A chat message is at most ~1500 characters.
 
 ## Job progress (so alexis can see it in the web UI)
